@@ -62,6 +62,7 @@ export function createBindingState(scenario: ElderBindingScenario = 'bound'): Bi
     : scenario === 'pending' || scenario === 'rejected' || scenario === 'withdrawn' || scenario === 'expired'
       ? scenario
       : null;
+  if (status === 'accepted') relationships.push({ id: 'relation-current-wang', applicantId: mockApplicantId, elderId: 'elder-wang-jianguo', relation: '女儿', status: 'active' });
   if (scenario === 'records_multiple') return { relationships, sequence: 3, requests: [
     { id: 'request-1', applicantId: mockApplicantId, elderId: 'elder-wang-jianguo', relation: '女儿', status: 'rejected', confirmationChannel: 'elder_mobile' },
     { id: 'request-2', applicantId: mockApplicantId, elderId: 'elder-lin', relation: '儿媳', status: 'expired' },

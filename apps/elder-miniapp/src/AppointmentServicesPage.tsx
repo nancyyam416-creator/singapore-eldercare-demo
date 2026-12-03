@@ -29,7 +29,6 @@ import {
   type ServiceAssistanceRecord,
 } from "./appointmentData";
 // 共享目录由普通 JS 维护；本端在消费入口将运行时数据收敛为强类型契约。
-// @ts-expect-error 共享目录暂未提供 TypeScript 声明文件
 import * as unifiedServiceDirectoryRuntime from "../../产品理解/90 原型与Mock素材/mock/统一服务目录.js";
 const {
   readUnifiedServiceDirectoryRuntime,

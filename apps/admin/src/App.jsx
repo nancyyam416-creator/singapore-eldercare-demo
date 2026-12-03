@@ -44,6 +44,7 @@ import { LeisureEntertainmentPage, leisureEntertainmentStorageKey, readLeisureEn
 import { ServiceCommunicationPage, serviceCommunicationFixture } from "./ServiceCommunication";
 import { PlatformTabletDevicesPage } from "./PlatformTabletDevices";
 import { TabletOtaPage, tabletOtaStorageKey } from "./TabletOta";
+import { FamilyAppUpdatesPage } from "./FamilyAppUpdates";
 import { MetricHelp } from "./MetricHelp";
 import { AdminTooltip } from "./AdminTooltip";
 import { SingleImageUpload } from "./SingleImageUpload";
@@ -181,6 +182,7 @@ const platformMenuGroups = [
     items: [
       { key: "userManagement", label: "用户管理", icon: Users },
       { key: "roleManagement", label: "角色管理", icon: ShieldCheck },
+      { key: "familyAppUpdates", label: "App 更新管理", icon: Upload },
       { key: "logs", label: "操作日志", icon: FileClock },
     ],
   },
@@ -216,6 +218,7 @@ const pageMeta = {
   deviceAlertPolicies: { title: "设备告警策略", description: "由平台按社区维护连续无活动与设备离线判断规则", add: "" },
   platformTabletDevices: { title: "平板设备", description: "跨项目查看平板版本、升级进度与执行结果", add: "" },
   tabletOta: { title: "平板 OTA 升级", description: "统一管理平板 ROM 固件与 APK 应用版本，并向指定项目下发升级任务", add: "上传升级包" },
+  familyAppUpdates: { title: "App 更新管理" },
   careScripts: { title: "天气关怀话术", description: "按和风天气现象代码分组维护老人端可匹配展示的话术", add: "" },
   reminderPolicies: { title: "消息推送", description: "查看平台固定消息的触发、终止与接收范围", add: "" },
   leisureEntertainment: { title: "休闲娱乐", description: "统一维护所有社区老人端的多个娱乐入口", add: "" },
@@ -5143,7 +5146,7 @@ export function App() {
   const currentPlatformRole = roles.find((role) => role.id === currentPlatformMember?.roleId);
   const permissionModuleId = (moduleId) => ({ tabletDevices: "devices", platformTabletDevices: "tabletOta", communityTopics: "lifeInformation" })[moduleId] || moduleId;
   const canViewMenuItem = (moduleId) => platformMode === "platform"
-    ? Boolean(currentPlatformRole?.isAdmin || currentPlatformRole?.permissionMatrix?.[permissionModuleId(moduleId)]?.includes("view"))
+    ? Boolean(currentPlatformRole?.isAdmin || (moduleId !== "familyAppUpdates" && currentPlatformRole?.permissionMatrix?.[permissionModuleId(moduleId)]?.includes("view")))
     : hasCommunityPermission(permissionModuleId(moduleId), "view");
   const visibleMenuGroups = currentMenuGroups
     .map((group) => ({ ...group, items: group.items.filter((item) => canViewMenuItem(item.key)) }))
@@ -6296,6 +6299,8 @@ export function App() {
                     ? <PlatformTabletDevicesPage key={`${safeActive}-${currentProjectId}`} scope="community" detailScenario={tabletDetailScenario} devices={scopedTabletDevices} elderlyRecords={scopedElderlyRecords} projects={currentProject ? [currentProject] : []} onManageTablet={hasCommunityPermission("devices", "bind") ? setTabletTarget : undefined}/>
                   : safeActive === "tabletOta"
                     ? <TabletOtaPage projects={projects} devices={tabletDevices.map((device) => ({ ...device, projectName: projects.find((project) => project.id === device.projectId)?.name || "未归属项目", elderlyName: elderlyRecords.find((record) => record.id === device.boundElderlyId)?.name || "" }))} resetSignal={acceptanceResetSignal} onApplyUpgrade={applyTabletOtaUpgrade}/>
+                  : safeActive === "familyAppUpdates" && platformMode === "platform" && currentPlatformRole?.isAdmin
+                    ? <FamilyAppUpdatesPage seedAcceptance={acceptanceParams.has("acceptance")}/>
                   : safeActive === "careScripts"
                       ? <CareScriptManagementPage scripts={careScripts} onEdit={(condition, record) => setDrawer({ kind: "careScript", condition, availableConditions: [], record })} onToggle={toggleCareScript}/>
                     : safeActive === "reminderPolicies"

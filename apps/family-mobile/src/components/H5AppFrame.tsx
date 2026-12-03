@@ -1,3 +1,4 @@
+import { H5RequiredUpdateGate } from './H5RequiredUpdateGate';
 import { segmentedControlClass, segmentedOptionClass } from './segmentedControlStyles';
 import { ServiceAssistanceBadge } from './H5BookingConfirmation';
 /**
@@ -208,6 +209,7 @@ export const H5AppFrame: React.FC<H5AppFrameProps> = ({
   const boundElders = useMemo(() => getBoundElders(bindingState), [bindingState]);
   const activeBoundElders = boundElders.filter(elder => elder.relationshipStatus === 'active');
   const [currentElderId, setCurrentElderId] = useState<string | null>(initialBoundElders[0]?.id ?? null);
+  const [timelineServiceId, setTimelineServiceId] = useState<string | undefined>();
   const [showElderSwitcher, setShowElderSwitcher] = useState(false);
   const [initialFamilyConversationId, setInitialFamilyConversationId] = useState<string | null>(null);
   const [photoBatches, setPhotoBatches] = useState<PublishedPhotoBatch[]>(initialPublishedPhotoBatches);
@@ -639,7 +641,7 @@ export const H5AppFrame: React.FC<H5AppFrameProps> = ({
               orders={orders}
               parentProfile={currentParentProfile}
               onSwitchElder={activeBoundElders.length > 1 ? () => setShowElderSwitcher(true) : undefined}
-              onSwitchToOrders={() => setActiveTab('orders')}
+              onSwitchToOrders={recordId => { setTimelineServiceId(recordId); setActiveTab('orders'); }}
               onOpenElderProfile={() => {
                 setElderProfileRadarExpanded(true);
                 setShowElderProfile(true);
@@ -657,6 +659,8 @@ export const H5AppFrame: React.FC<H5AppFrameProps> = ({
                 setFamilySection('messages');
                 setActiveTab('store');
               }}
+              currentElderId={currentBoundElder?.id ?? ''}
+              photoBatches={photoBatches}
               familyMessages={scopedFamilyMessages}
               latestPhotoFeedback={latestPhotoFeedback}
               homeCareScenario={homeCareScenario}
@@ -711,7 +715,7 @@ export const H5AppFrame: React.FC<H5AppFrameProps> = ({
           )}
 
           {isLoggedIn && currentBoundElder && activeTab === 'orders' && (
-            <H5OrdersTab 
+            <H5OrdersTab initialRecordId={timelineServiceId} onRecordOpened={() => setTimelineServiceId(undefined)}
               orders={orders}
               setOrders={setOrders}
               activities={activities}
@@ -876,6 +880,7 @@ export const H5AppFrame: React.FC<H5AppFrameProps> = ({
           </button>
         </nav>}
 
+        <H5RequiredUpdateGate />
         {/* iOS physical bottom bar pill */}
         <div className="hidden sm:block h-1 bg-slate-300 w-32 mx-auto rounded-full mb-1 shrink-0"></div>
       </div>

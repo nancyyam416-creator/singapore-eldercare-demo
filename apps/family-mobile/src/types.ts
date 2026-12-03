@@ -108,6 +108,7 @@ export type FamilyCallScenario =
   | 'unanswered';
 
 export type CareFeedScenario =
+  | 'seven_types'
   | 'normal'
   | 'medication_overdue'
   | 'pending_only'
@@ -266,6 +267,7 @@ export interface ChatMessage {
 }
 
 export interface FamilyMessage {
+  audioUrl?: string;
   id: string;
   conversationId: string;
   sender: 'child' | 'elder';

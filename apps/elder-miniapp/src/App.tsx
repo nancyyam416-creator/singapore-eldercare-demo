@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BellRing,
   CalendarCheck2,
@@ -39,6 +39,12 @@ import AcceptanceWorkbench, { type AcceptanceModuleId, type AcceptancePageId } f
 import { ACCEPTANCE_WORKBENCH_ENABLED, U2G_PORTAL_URL } from './config';
 import MobileAppShell from './MobileAppShell';
 import ElderPageHeader from './ElderPageHeader';
+import packageInfo from '../package.json';
+import { readAvailableAppUpdate } from '../../产品理解/90 原型与Mock素材/mock/子女端更新演示共享.js';
+import { currentElderProfile } from './appointmentData';
+import { appendElderTimelineEvent, upsertElderTimelinePlan } from '../../产品理解/90 原型与Mock素材/mock/老人动态事件共享';
+import { readMediaLikes, setMediaLike, subscribeMediaLikes } from '../../产品理解/90 原型与Mock素材/mock/家庭影像点赞共享';
+import { initialPublishedPhotoBatches } from '../../family-mobile/src/data/mockData';
 import AppointmentServicesPage, { type AppointmentReturnTarget, type AppointmentScenario } from './AppointmentServicesPage';
 import { ensureSharedServiceAssistanceDemoBaseline } from '../../产品理解/90 原型与Mock素材/mock/服务协助记录共享Mock.js';
 
@@ -69,15 +75,35 @@ type ReminderFilter = 'all' | ReminderType;
 type ReminderView = 'today' | 'rules';
 type LocationPermissionState = 'prompt' | 'granted' | 'denied';
 type LocationSharingState = 'off' | 'on';
-type ReminderItem = { id: string; ruleId: string; type: ReminderType; time: string; title: string; detail: string; repeat: string; completed: boolean };
+type ReminderItem = { id: string; ruleId: string; type: ReminderType; time: string; title: string; detail: string; repeat: string; completed: boolean; scheduledAt?: string };
+const singaporeDate = (date = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 type ReminderRule = { id: string; type: ReminderType; title: string; detail: string; times: string[]; repeat: string; nextAt: string; enabled: boolean };
 
-const photos = [
-  { id: 1, title: '周末花园散步', date: '今天 09:20', tone: 'garden' },
-  { id: 2, title: '家里的兰花开了', date: '昨天 16:10', tone: 'flowers' },
-  { id: 3, title: '和老朋友喝茶', date: '10月19日', tone: 'tea' },
-  { id: 4, title: '社区晨练', date: '10月18日', tone: 'exercise' },
+type FamilyMedia = { id: number; mediaId: string; title: string; date: string; tone: string; type?: 'photo' | 'video'; previewUrl?: string; videoUrl?: string };
+const sharedAlbumBatch = initialPublishedPhotoBatches.find(batch => batch.publicationId === 'publication-family-dinner');
+const photos: FamilyMedia[] = [
+  { id: 1, mediaId: 'publication-elder-album/garden-walk', title: '周末花园散步', date: '今天 09:20', tone: 'garden' },
+  { id: 2, mediaId: 'publication-elder-album/orchid', title: '家里的兰花开了', date: '昨天 16:10', tone: 'flowers' },
+  { id: 3, mediaId: 'publication-elder-album/tea-with-friends', title: '和老朋友喝茶', date: '10月19日', tone: 'tea' },
+  { id: 4, mediaId: 'publication-elder-album/community-exercise', title: '社区晨练', date: '10月18日', tone: 'exercise' },
+  ...(sharedAlbumBatch?.items.filter(item => item.id === 'family-1' || item.id === 'family-video-1').map(item => ({
+    id: item.id === 'family-1' ? 5 : 6,
+    mediaId: `${sharedAlbumBatch.publicationId}/${item.id}`,
+    title: item.name.replace(/\.[^.]+$/, ''),
+    date: '7月26日',
+    tone: 'garden',
+    type: item.type,
+    previewUrl: item.previewUrl,
+    videoUrl: item.videoUrl,
+  })) ?? []),
 ];
+const isFamilyVideo = (media: FamilyMedia) => media.type === 'video' || media.id === 4;
+const elderMediaActor = { id: currentElderProfile.id, name: '王建国' };
+type AppUpdate = NonNullable<ReturnType<typeof readAvailableAppUpdate>>;
+const sameAppUpdate = (a: AppUpdate | null, b: AppUpdate | null) =>
+  a?.id === b?.id && a?.version === b?.version && a?.minimumSupportedVersion === b?.minimumSupportedVersion &&
+  a?.title === b?.title && a?.platform === b?.platform && a?.brands?.join(',') === b?.brands?.join(',') &&
+  a?.notes === b?.notes && a?.strategy === b?.strategy;
 
 const familyMembers: FamilyMember[] = [
   { id: 'daughter', name: '张晓燕', relation: '女儿', phone: '139 1234 5678', avatar: '女', tone: 'daughter' },
@@ -176,6 +202,9 @@ export default function App() {
   const [photoNote, setPhotoNote] = useState('今天阳光很好，和大家分享一下。');
   const [photoVoiceState, setPhotoVoiceState] = useState<PhotoVoiceState>('idle');
   const [selectedFamilyPhoto, setSelectedFamilyPhoto] = useState<(typeof photos)[number] | null>(null);
+  const [, refreshMediaLikes] = useState(0);
+  const [failedMediaLikeId, setFailedMediaLikeId] = useState<string | null>(null);
+  useEffect(() => subscribeMediaLikes(() => refreshMediaLikes(value => value + 1)), []);
   const [familyView, setFamilyView] = useState<FamilyView>('album');
   const [familyMessages, setFamilyMessages] = useState<FamilyMessage[]>(initialFamilyMessages);
   const [selectedFamilyMemberId, setSelectedFamilyMemberId] = useState<string | null>(null);
@@ -184,11 +213,79 @@ export default function App() {
   const [familyVoiceSeconds, setFamilyVoiceSeconds] = useState(0);
   const [playingFamilyMessageId, setPlayingFamilyMessageId] = useState<string | null>(null);
   const [reminderStep, setReminderStep] = useState<'edit' | 'success'>('edit');
+  const [appUpdateCheck, setAppUpdateCheck] = useState<{ update: AppUpdate | null } | null>(null);
+  const [requiredUpdate, setRequiredUpdate] = useState<AppUpdate | null>(null);
+  const [sessionVersion, setSessionVersion] = useState(packageInfo.version);
+  const [updateInProgress, setUpdateInProgress] = useState(false);
+  const [updateRetryMessage, setUpdateRetryMessage] = useState('');
+  const updateDialogRef = useRef<HTMLDialogElement>(null);
+  const updateAttempt = useRef<{ update: AppUpdate; timer: number } | null>(null);
+  const simulatedFailureUsed = useRef(false);
+  const cancelUpdateAttempt = () => {
+    if (!updateAttempt.current) return;
+    window.clearTimeout(updateAttempt.current.timer);
+    updateAttempt.current = null;
+    setUpdateInProgress(false);
+  };
+  const syncRequiredUpdate = () => {
+    const update = readAvailableAppUpdate('u2care', sessionVersion);
+    if (updateAttempt.current && !sameAppUpdate(updateAttempt.current.update, update)) cancelUpdateAttempt();
+    const required = update?.strategy === 'required' ? update : null;
+    setRequiredUpdate(current => sameAppUpdate(current, required) ? current : required);
+    setAppUpdateCheck(current => !current || sameAppUpdate(current.update, update) ? current : { update });
+    return required;
+  };
+  useEffect(() => {
+    syncRequiredUpdate();
+    window.addEventListener('focus', syncRequiredUpdate);
+    document.addEventListener('visibilitychange', syncRequiredUpdate);
+    const timer = window.setInterval(syncRequiredUpdate, 1000);
+    return () => {
+      window.removeEventListener('focus', syncRequiredUpdate);
+      document.removeEventListener('visibilitychange', syncRequiredUpdate);
+      window.clearInterval(timer);
+      cancelUpdateAttempt();
+    };
+  }, [sessionVersion]);
+  useEffect(() => {
+    if (requiredUpdate) {
+      setAppUpdateCheck(null);
+      if (updateDialogRef.current && !updateDialogRef.current.open) updateDialogRef.current.showModal();
+    } else if (updateDialogRef.current?.open) {
+      updateDialogRef.current.close();
+    }
+    setUpdateRetryMessage('');
+  }, [requiredUpdate]);
+  const startAppUpdate = (shownUpdate: AppUpdate) => {
+    if (updateAttempt.current) return;
+    const update = readAvailableAppUpdate('u2care', sessionVersion);
+    syncRequiredUpdate();
+    if (!update || !sameAppUpdate(update, shownUpdate)) return;
+    setUpdateRetryMessage('');
+    setUpdateInProgress(true);
+    const timer = window.setTimeout(() => {
+      updateAttempt.current = null;
+      setUpdateInProgress(false);
+      if (!sameAppUpdate(update, readAvailableAppUpdate('u2care', sessionVersion))) {
+        syncRequiredUpdate();
+        return;
+      }
+      if (ACCEPTANCE_WORKBENCH_ENABLED && new URLSearchParams(window.location.search).get('app-update-scenario') === 'fail-once' && !simulatedFailureUsed.current) {
+        simulatedFailureUsed.current = true;
+        setUpdateRetryMessage('更新失败，请重试。');
+        return;
+      }
+      setSessionVersion(update.version);
+      setAppUpdateCheck(null);
+      showToast('可以继续使用');
+    }, 900);
+    updateAttempt.current = { update, timer };
+  };
   const [reminderType, setReminderType] = useState<ReminderType>('medication');
   const [reminderTitle, setReminderTitle] = useState('晚间降压药');
   const [reminderDetail, setReminderDetail] = useState('氨氯地平 1片，饭后服用');
   const [repeat, setRepeat] = useState<RepeatType>('daily');
-  const [reminderDate, setReminderDate] = useState('2026-10-22');
+  const [reminderDate, setReminderDate] = useState(singaporeDate);
   const [reminderTime, setReminderTime] = useState('19:00');
   const [reminderAddedToday, setReminderAddedToday] = useState(false);
   const [weekdays, setWeekdays] = useState<string[]>(['一', '三', '五']);
@@ -242,14 +339,41 @@ export default function App() {
 
   const saveActivityIntent = (activity: Activity, intent: ActivityParticipation, retry = false) => {
     if (activity.status === 'ended' || activity.status === 'cancelled') return;
+    if (activityParticipation[activity.id]) return;
     if (activitySubmitShouldFail && !retry) {
       setActivityIntentFailure(intent);
       return;
     }
+    if (!recordTimeline(() => appendElderTimelineEvent({
+      id: `elder-mobile:${currentElderProfile.id}:activity:${activity.id}`,
+      elderId: currentElderProfile.id, type: 'community', occurredAt: new Date().toISOString(),
+      title: activity.title, status: '已报名', sourceId: activity.id,
+    }))) return;
     setActivityParticipation(current => ({ ...current, [activity.id]: intent }));
     setActivityIntentFailure(null);
     setActivitySubmitShouldFail(false);
     showToast('已报名参加');
+  };
+
+  function recordTimeline(save: () => void) {
+    try {
+      save();
+      return true;
+    } catch {
+      showToast('保存失败，请重试');
+      return false;
+    }
+  }
+
+  const completeReminder = (item: ReminderItem) => {
+    if (item.completed) return;
+    if (!recordTimeline(() => appendElderTimelineEvent({
+      id: `elder-mobile:${currentElderProfile.id}:reminder:${item.id}`,
+      elderId: currentElderProfile.id, type: item.type === 'medication' ? 'medication' : 'task',
+      occurredAt: new Date().toISOString(), scheduledAt: item.scheduledAt,
+      title: item.title, status: '已完成', sourceId: item.scheduledAt ? item.ruleId : item.id,
+    }))) return;
+    setReminderItems(current => current.map(entry => entry.id === item.id ? { ...entry, completed: true } : entry));
   };
 
   const openAlert = (alert: (typeof communityAlerts)[number]) => {
@@ -581,16 +705,30 @@ export default function App() {
     </div>
   </section> : null;
 
+  const selectedMediaLikes = selectedFamilyPhoto ? readMediaLikes(selectedFamilyPhoto.mediaId, []) : [];
+  const selectedMediaLiked = selectedMediaLikes.some(actor => actor.id === elderMediaActor.id);
   const familyPage = selectedFamilyPhoto ? <section className="family-media-preview" aria-label={`预览${selectedFamilyPhoto.title}`}>
     <div className={`family-media-stage ${selectedFamilyPhoto.tone}`}>
-      {selectedFamilyPhoto.id === 4 ? <span className="family-video-preview"><Video /><b>视频预览</b></span> : <Camera />}
+      {selectedFamilyPhoto.videoUrl ? <video key={selectedFamilyPhoto.mediaId} controls playsInline preload="none" poster={selectedFamilyPhoto.previewUrl} src={selectedFamilyPhoto.videoUrl} /> : selectedFamilyPhoto.previewUrl ? <img src={selectedFamilyPhoto.previewUrl} alt={selectedFamilyPhoto.title} /> : isFamilyVideo(selectedFamilyPhoto) ? <span className="family-video-preview"><Video /><b>视频预览</b></span> : <Camera />}
       {selectedFamilyPhotoIndex > 0 && <button className="family-preview-previous" aria-label="上一张" onClick={() => setSelectedFamilyPhoto(visibleFamilyPhotos[selectedFamilyPhotoIndex - 1])}><ChevronLeft /></button>}
       {selectedFamilyPhotoIndex < visibleFamilyPhotos.length - 1 && <button className="family-preview-next" aria-label="下一张" onClick={() => setSelectedFamilyPhoto(visibleFamilyPhotos[selectedFamilyPhotoIndex + 1])}><ChevronRight /></button>}
     </div>
     <footer className="family-media-meta">
-      <div><strong>{selectedFamilyPhoto.title}</strong><span>{selectedFamilyPhoto.date} · {selectedFamilyPhoto.id === 4 ? '视频' : '照片'}</span></div>
+      <div><strong>{selectedFamilyPhoto.title}</strong><span>{selectedFamilyPhoto.date} · {isFamilyVideo(selectedFamilyPhoto) ? '视频' : '照片'}</span></div>
       <b>{selectedFamilyPhotoIndex + 1}/{visibleFamilyPhotos.length}</b>
     </footer>
+    <div className="family-media-like-bar">
+      <button type="button" aria-pressed={selectedMediaLiked} onClick={() => {
+        try {
+          setMediaLike(selectedFamilyPhoto.mediaId, elderMediaActor, !selectedMediaLiked);
+          setFailedMediaLikeId(null);
+        } catch {
+          setFailedMediaLikeId(selectedFamilyPhoto.mediaId);
+        }
+      }}><Heart aria-hidden="true" />{selectedMediaLiked ? '取消点赞' : '点赞'}</button>
+      <span aria-live="polite">{selectedMediaLikes.length} 个赞</span>
+      {failedMediaLikeId === selectedFamilyPhoto.mediaId && <span role="alert">保存失败，请重试</span>}
+    </div>
   </section> : selectedFamilyMember ? familyConversationPage : <>
     <ElderPageHeader title="家人分享" description="查看已绑定家人分享的照片、视频和留言。" />
     <div className="family-view-switch elder-segmented-control" role="tablist" aria-label="家人分享内容">
@@ -602,7 +740,7 @@ export default function App() {
         <button onClick={() => openOverlay('photo')} className="family-action photo-action"><Upload /><div><strong>发相册</strong><span>直接分享给已绑定家人</span></div><ChevronRight /></button>
       </section>
       <div className="section-heading family-gallery-heading"><div><span>家庭相册</span><h2>最近的照片和视频</h2></div></div>
-      <section className="gallery family-aligned-gallery">{visibleFamilyPhotos.map(photo => <button key={photo.id} className="gallery-card" aria-label={`${photo.id === 4 ? '视频' : '照片'} ${photo.title}`} onClick={() => setSelectedFamilyPhoto(photo)}><span className={`gallery-card-media ${photo.tone}`}><span className="gallery-badge">{photo.id === 4 ? <><Video />视频</> : <><Camera />照片</>}</span></span></button>)}</section>
+      <section className="gallery family-aligned-gallery">{visibleFamilyPhotos.map(photo => <button key={photo.id} className="gallery-card" aria-label={`${isFamilyVideo(photo) ? '视频' : '照片'} ${photo.title}`} onClick={() => setSelectedFamilyPhoto(photo)}><span className={`gallery-card-media ${photo.tone}`} style={photo.previewUrl ? { backgroundImage: `url("${photo.previewUrl}")`, backgroundSize: 'cover' } : undefined}><span className="gallery-badge">{isFamilyVideo(photo) ? <><Video />视频</> : <><Camera />照片</>}</span></span></button>)}</section>
       {!visibleFamilyPhotos.length && <div className="acceptance-empty-state standalone"><Images /><strong>暂无照片和视频</strong><span>点击“发相册”与家人分享近况</span></div>}
     </> : <section className="family-message-page" aria-label="家人留言">
       <section className="family-member-picker" aria-label="选择留言家人">
@@ -634,7 +772,7 @@ export default function App() {
         {pendingReminders.map(item => <article key={item.id} className="list-card reminder-item elder-content-card pending">
           <span className={`list-icon elder-icon-box ${item.type === 'medication' ? 'blue-bg' : 'amber-bg'}`}>{item.type === 'medication' ? <Pill /> : <CalendarDays />}</span>
           <div><small><time>{item.time}</time><em>{item.type === 'medication' ? '用药' : '日常'}</em></small><h3>{item.title}</h3><p>{item.detail}</p></div>
-          <button className="complete-reminder-button elder-primary-action" aria-label={`将${item.title}标记为完成`} onClick={() => setReminderItems(current => current.map(currentItem => currentItem.id === item.id ? { ...currentItem, completed: true } : currentItem))}><Check /><span>标记完成</span></button>
+          <button className="complete-reminder-button elder-primary-action" aria-label={`将${item.title}标记为完成`} onClick={() => completeReminder(item)}><Check /><span>标记完成</span></button>
         </article>)}
         {!pendingReminders.length && <div className="reminder-group-empty success"><CheckCircle2 /><strong>今天的事项都完成了</strong></div>}
         </div>
@@ -683,6 +821,11 @@ export default function App() {
     {communityView === 'activities' ? <><section className="list-stack">{visibleActivities.map(activity => <button key={activity.id} className="activity-card" onClick={() => { setSelectedActivity(activity); setActivityIntentFailure(null); setAcceptanceModuleId('activity-detail'); }}><img src={activity.imageUrl} alt={`${activity.title}活动照片`} referrerPolicy="no-referrer" /><div><div className="activity-card-tags"><span className="tag">{activity.tag}</span><b>{activityStatusLabel(activity)}</b></div><h3>{activity.title}</h3><p><Clock3 />{activity.time}</p><p><Home />{activity.location}</p></div><ChevronRight /></button>)}</section>{!visibleActivities.length && <div className="acceptance-empty-state standalone"><CalendarDays /><strong>近期暂无活动</strong><span>新的社区活动发布后会显示在这里</span></div>}</> : <><div className="community-alert-summary"><strong>{communityAlerts.length - alertReadIds.length > 0 ? `${communityAlerts.length - alertReadIds.length} 条未读` : '全部已阅读'}</strong><span>{isOnline ? '内容来自可信机构' : '当前离线，已缓存内容仍可查看'}</span></div><section className="community-alert-list">{communityAlerts.map(alert => <button key={alert.id} className={alertReadIds.includes(alert.id) ? 'is-read' : ''} onClick={() => openAlert(alert)}><span><img src={alert.coverUrl} alt="" referrerPolicy="no-referrer" /></span><div><small>{alert.category}{alertReadIds.includes(alert.id) && <b><Check />已阅读</b>}</small><h3>{alert.title}</h3><p>{alert.summary}</p><em>{alert.source} · 预计朗读 {alertReadingMinutes(alert)} 分钟</em></div><ChevronRight /></button>)}</section></>}
   </>;
 
+  const checkAppUpdate = () => {
+    setUpdateRetryMessage('');
+    if (!syncRequiredUpdate()) setAppUpdateCheck({ update: readAvailableAppUpdate('u2care', sessionVersion) });
+  };
+
   const profilePage = <>
     <section className="profile-card elder-identity"><span>王</span><div><h2>王奶奶 <em>72岁 · 长者身份</em></h2><p>登录手机：+65 8123 4567</p><small>新加坡 · 已绑定所在社区</small></div></section>
     <section className="guardian-card">
@@ -698,6 +841,7 @@ export default function App() {
     <button className="profile-binding-entry profile-reminder-entry" onClick={() => goTo('reminders')}>{todayPendingCount > 0 && <i className="profile-notification-dot" aria-hidden="true" />}<span><BellRing /></span><div><strong>提醒事项</strong><small>{todayPendingCount > 0 ? `今天还有 ${todayPendingCount} 项待完成` : '今天的提醒已经完成'}</small></div><ChevronRight /></button>
     <button className="profile-binding-entry profile-location-entry" onClick={() => { setLocationPanelOpen(true); setAcceptancePageId('profile'); setAcceptanceModuleId('profile-location'); }}><span><MapPin /></span><div><strong>与家人共享位置</strong><small>{locationSharing === 'on' ? `共享中 · ${locationUpdatedAt ?? '等待上报'}` : locationPermission === 'denied' ? '定位权限未允许' : '未开启位置共享'}</small></div><b className={locationSharing === 'on' ? 'is-on' : ''}>{locationSharing === 'on' ? '共享中' : '未开启'}</b><ChevronRight /></button>
     <button className="profile-binding-entry" onClick={() => { setBindingStatus('pending'); setBindingOpen(true); }}>{bindingStatus === 'pending' && <i className="profile-notification-dot" aria-hidden="true" />}<span><Heart /></span><div><strong>家人绑定确认</strong><small>{bindingStatus === 'success' ? '最近一项绑定已确认' : '有 1 位家人等待您确认'}</small></div><ChevronRight /></button>
+    <button type="button" className="profile-binding-entry" onClick={checkAppUpdate}><span><RefreshCw /></span><div><strong>检查更新</strong><small>当前版本 V{sessionVersion}</small></div><ChevronRight /></button>
   </>;
 
   const bindingResult = bindingStatus !== 'pending' && <section className={`binding-result ${bindingStatus}`}>
@@ -761,6 +905,30 @@ export default function App() {
 
     {toast && <div className="toast" role="status"><CheckCircle2 />{toast}</div>}
 
+    {appUpdateCheck && <Sheet title="检查更新" onClose={() => { cancelUpdateAttempt(); setAppUpdateCheck(null); }}>
+      <p>当前版本 V{sessionVersion}</p>
+      {appUpdateCheck.update ? <section role="status">
+        <h3>{appUpdateCheck.update.title?.trim() || `发现新版本 V${appUpdateCheck.update.version}`}</h3>
+        {appUpdateCheck.update.title?.trim() && <p>新版本 V{appUpdateCheck.update.version}</p>}
+        <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{appUpdateCheck.update.notes}</p>
+      </section> : <p role="status">当前暂无可用更新</p>}
+      {appUpdateCheck.update && <button type="button" className="primary-button" disabled={updateInProgress} onClick={() => startAppUpdate(appUpdateCheck.update!)}>{updateRetryMessage ? '重试更新' : '立即更新'}</button>}
+      {updateInProgress && <progress aria-label="正在更新" />}
+      {updateRetryMessage && <p role="status">{updateRetryMessage}</p>}
+      <button type="button" className="secondary-button" onClick={() => { cancelUpdateAttempt(); setAppUpdateCheck(null); }}>{appUpdateCheck.update ? '稍后再说' : '完成'}</button>
+    </Sheet>}
+    <dialog ref={updateDialogRef} className="required-update-dialog" aria-labelledby="required-update-title" onCancel={event => event.preventDefault()}>
+      {requiredUpdate && <>
+        <h2 id="required-update-title">{requiredUpdate.title?.trim() || `需要更新至 V${requiredUpdate.version}`}</h2>
+        {requiredUpdate.title?.trim() && <p>需要更新至 V{requiredUpdate.version}</p>}
+        <p>当前版本 V{sessionVersion}</p>
+        <p className="required-update-notes">{requiredUpdate.notes}</p>
+        <p>更新后可继续使用。</p>
+        <button type="button" className="primary-button" disabled={updateInProgress} onClick={() => startAppUpdate(requiredUpdate)}>{updateRetryMessage ? '重试更新' : '立即更新'}</button>
+        {updateInProgress && <progress aria-label="正在更新" />}
+        {updateRetryMessage && <p role="status">{updateRetryMessage}</p>}
+      </>}
+    </dialog>
     {bindingConfirmOpen && <div className="confirm-overlay" role="presentation"><section className="binding-confirm" role="dialog" aria-modal="true" aria-labelledby="binding-confirm-title"><span><ShieldCheck /></span><h2 id="binding-confirm-title">确认同意张建国绑定？</h2><button className="primary-button" onClick={() => { setBindingConfirmOpen(false); setBindingStatus('success'); }}>确认同意</button><button className="secondary-button" onClick={() => setBindingConfirmOpen(false)}>再核对一下</button></section></div>}
 
     {locationPanelOpen && <div className="confirm-overlay location-sharing-overlay" role="presentation"><section className="location-sharing-panel" role="dialog" aria-modal="true" aria-labelledby="location-sharing-title">
@@ -800,7 +968,7 @@ export default function App() {
       <div className="two-fields"><label className="field-label">开始日期<input type="date" value={reminderDate} onChange={event => setReminderDate(event.target.value)} /></label><label className="field-label">提醒时间<input type="time" value={reminderTime} onChange={event => setReminderTime(event.target.value)} /></label></div>
       <div className="form-group"><label>重复方式</label><div className="repeat-switch">{([['once', '仅一次'], ['daily', '每天'], ['weekly', '每周']] as const).map(([key, label]) => <button key={key} className={repeat === key ? 'active' : ''} onClick={() => setRepeat(key)}>{label}</button>)}</div></div>
       {repeat === 'weekly' && <div className="weekdays">{['一', '二', '三', '四', '五', '六', '日'].map(day => <button key={day} className={weekdays.includes(day) ? 'active' : ''} onClick={() => setWeekdays(current => current.includes(day) ? current.filter(item => item !== day) : [...current, day])}>{day}</button>)}</div>}
-      <button className="primary-button" disabled={!canSaveReminder} onClick={() => { const id = `r-${Date.now()}`; const repeatLabel = repeat === 'once' ? '仅一次' : repeat === 'daily' ? '每天' : '每周'; const generatesToday = reminderDate === '2026-10-22' && reminderTime > '18:04'; setReminderAddedToday(generatesToday); setReminderRules(current => [...current, { id, type: reminderType, title: reminderTitle.trim(), detail: reminderDetail.trim() || '没有补充说明', times: [reminderTime], repeat: repeatLabel, nextAt: generatesToday ? `今天 ${reminderTime}` : `${reminderDate.slice(5).replace('-', '月')}日 ${reminderTime}`, enabled: true }]); if (generatesToday) setReminderItems(current => [...current, { id: `i-${Date.now()}`, ruleId: id, type: reminderType, time: reminderTime, title: reminderTitle.trim(), detail: reminderDetail.trim() || '没有补充说明', repeat: repeatLabel, completed: false }].sort((a, b) => a.time.localeCompare(b.time))); setReminderStep('success'); }}><Check />保存提醒</button>
+      <button className="primary-button" disabled={!canSaveReminder} onClick={() => { const id = `r-${Date.now()}`; const repeatLabel = repeat === 'once' ? '仅一次' : repeat === 'daily' ? '每天' : '每周'; const scheduledAt = `${reminderDate}T${reminderTime}:00+08:00`; if (!recordTimeline(() => upsertElderTimelinePlan({ id, elderId: currentElderProfile.id, scheduledAt, title: reminderTitle.trim(), type: reminderType === 'medication' ? 'medication' : 'task', status: '待完成' }))) return; const generatesToday = reminderDate === singaporeDate(); setReminderAddedToday(generatesToday); setReminderRules(current => [...current, { id, type: reminderType, title: reminderTitle.trim(), detail: reminderDetail.trim() || '没有补充说明', times: [reminderTime], repeat: repeatLabel, nextAt: generatesToday ? `今天 ${reminderTime}` : `${reminderDate.slice(5).replace('-', '月')}日 ${reminderTime}`, enabled: true }]); if (generatesToday) setReminderItems(current => [...current, { id: `i-${Date.now()}`, ruleId: id, scheduledAt, type: reminderType, time: reminderTime, title: reminderTitle.trim(), detail: reminderDetail.trim() || '没有补充说明', repeat: repeatLabel, completed: false }].sort((a, b) => a.time.localeCompare(b.time))); setReminderStep('success'); }}><Check />保存提醒</button>
     </>}</Sheet>}
     {ACCEPTANCE_WORKBENCH_ENABLED && <AcceptanceWorkbench portalUrl={U2G_PORTAL_URL} pageId={acceptancePageId} moduleId={acceptanceModuleId} onContextChange={changeAcceptanceContext} onScenarioChange={applyAcceptanceScenario} onAction={runAcceptanceAction} />}
   </MobileAppShell>;

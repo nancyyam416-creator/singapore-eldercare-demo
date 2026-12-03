@@ -1,3 +1,5 @@
+import { readChildProfile } from '../data/childProfile';
+import { readMediaLikes, setMediaLike, subscribeMediaLikes } from '../../../产品理解/90 原型与Mock素材/mock/家庭影像点赞共享';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -77,7 +79,7 @@ function photoLikeNames(records: PublishedPhotoBatch[], itemId: string) {
       ? [{ id: record.recipientElderId, name: record.elderName }] : []);
     for (const person of people) names.set(person.id, person.name);
   }
-  return [...names.values()];
+  return readMediaLikes(`${records[0]?.publicationId}/${itemId}`, [...names].map(([id, name]) => ({ id, name }))).map(p => p.name);
 }
 
 const deliveryLabel = (message: FamilyMessage) => {
@@ -106,9 +108,14 @@ export const H5FamilyTab: React.FC<H5FamilyTabProps> = ({
   onRetryFailedRecipients,
   onContactElder
 }) => {
+  const [likeError, setLikeError] = useState('');
+  const [, refreshLikes] = useState(0);
+  useEffect(() => subscribeMediaLikes(() => refreshLikes(n => n + 1)), []);
+
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(conversations[0]?.id ?? null);
   const [selectedSystemNotice, setSelectedSystemNotice] = useState<FamilyNotification | null>(null);
   const [selectedPhotoItemId, setSelectedPhotoItemId] = useState<string | null>(null);
+
   const [selectedCategory, setSelectedCategory] = useState('全部');
   const [photoListRetryRecovered, setPhotoListRetryRecovered] = useState(false);
   const [draft, setDraft] = useState('');
@@ -231,7 +238,9 @@ export const H5FamilyTab: React.FC<H5FamilyTabProps> = ({
   const selectedPhotoIndex = previewEntries.findIndex(entry => entry.item.id === selectedPhotoItemId);
 
   useEffect(() => {
-    setSelectedPhotoItemId(null);
+    const mediaId = sessionStorage.getItem('h5-open-media');
+    const target = allPhotoEntries.find(({ batch, item }) => `${batch.publicationId}/${item.id}` === mediaId);
+    setSelectedPhotoItemId(target?.item.id ?? null);
   }, [activeSection, selectedCategory, effectivePhotoScenario]);
 
   const sendMessage = (type: 'text' | 'voice', durationSeconds?: number) => {
@@ -505,6 +514,8 @@ export const H5FamilyTab: React.FC<H5FamilyTabProps> = ({
         const recipientRecords = photoPublicationGroups.get(batch.publicationId)?.recipients ?? [batch];
         const failures = recipientRecords.filter(record => record.publishStatus === 'failed');
         const likeNames = photoLikeNames(recipientRecords, item.id);
+        const mediaId = `${batch.publicationId}/${item.id}`;
+        const myLike = readMediaLikes(mediaId).some(p => p.id === 'child-current');
         const publishedAt = new Date(batch.publishedAt);
         const dateLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }).format(publishedAt);
         const timeLabel = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(publishedAt);
@@ -517,7 +528,7 @@ export const H5FamilyTab: React.FC<H5FamilyTabProps> = ({
         return (
           <section role="dialog" aria-modal="true" aria-label={`预览${item.name}`} className="absolute inset-0 z-[75] flex flex-col bg-slate-950 text-white">
             <header className="flex h-16 shrink-0 items-center justify-between px-3">
-              <button type="button" onClick={() => setSelectedPhotoItemId(null)} aria-label="关闭影像预览" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10"><ArrowLeft size={20} /></button>
+              <button type="button" onClick={() => { sessionStorage.removeItem('h5-open-media'); setSelectedPhotoItemId(null); }} aria-label="关闭影像预览" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10"><ArrowLeft size={20} /></button>
               <div className="text-center">
                 <strong className="block text-xs">{dateLabel}</strong>
                 <span className="mt-0.5 block text-[9px] text-white/55">{timeLabel} · {selectedPhotoIndex + 1}/{previewEntries.length}</span>
@@ -542,6 +553,8 @@ export const H5FamilyTab: React.FC<H5FamilyTabProps> = ({
                 </div>
 
               </div>
+              <button type="button" aria-label={myLike ? '取消点赞' : '点赞'} aria-pressed={myLike} onClick={() => { try { setMediaLike(mediaId, { id: 'child-current', name: readChildProfile().name }, !myLike); setLikeError(''); } catch { setLikeError('点赞未保存，请重试'); } }} className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 text-sm"><Heart size={18} className={myLike ? 'fill-rose-400 text-rose-400' : ''}/>{myLike ? '已点赞' : '点赞'}</button>
+              {likeError && <p role="status" className="text-xs text-rose-200">{likeError}</p>}
               {likeNames.length > 0 && <p className="mt-2 flex items-start gap-2 text-xs leading-5 text-rose-200"><Heart size={14} className="mt-0.5 shrink-0" /><span>{likeNames.length}人点赞 · {likeNames.join('、')}</span></p>}
               {batch.message && <p className="mt-2 line-clamp-2 text-[10px] leading-relaxed text-white/70">{batch.message}</p>}
               {failures.length > 0 && <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3">

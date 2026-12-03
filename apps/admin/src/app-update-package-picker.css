@@ -1,0 +1,6 @@
+.app-package-field { display: grid; gap: 8px; }
+.admin-style-theme .app-package-card { flex-wrap: wrap; }
+.admin-style-theme .app-package-card:focus-within,
+.admin-style-theme .app-package-card.is-dragging { border-color: #2563eb; }
+.admin-style-theme .app-package-card.is-dragging { background: #eff6ff; }
+.app-package-card > div > svg, .app-package-actions { flex-shrink: 0; }

@@ -176,7 +176,7 @@ export const H5ElderProfileSheet: React.FC<H5ElderProfileSheetProps> = ({
                       </div>
                       <p className="mt-1 text-[10px] text-slate-500">
                         {screenState === 'online'
-                          ? '当前位置：客厅 · 系统版本：v2.4 最新'
+                          ? '系统版本：v2.4 最新'
                           : screenState === 'offline'
                             ? '最后位置：客厅 · 最后在线于12分钟前'
                             : '设备状态暂未同步'}
@@ -231,22 +231,8 @@ export const H5ElderProfileSheet: React.FC<H5ElderProfileSheetProps> = ({
               </div>
             </section>
 
-            <section>
-              <h3 className="mb-2 text-xs font-extrabold text-slate-900">专属顾问</h3>
-              <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-emerald-600"><ShieldCheck size={18} /></span>
-                <div className="min-w-0 flex-1"><strong className="block text-xs text-slate-900">李顾问</strong><span className="mt-1 block text-[10px] text-slate-500">孝心关怀中心</span></div>
-                <button type="button" onClick={() => alert('正在联系专属顾问…')} className="flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-2 text-[10px] font-bold text-white"><Phone size={12} />电话咨询</button>
-              </div>
-            </section>
 
-            <section>
-              <h3 className="mb-2 text-xs font-extrabold text-slate-900">守护概况</h3>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-2xl border border-slate-200 bg-white p-3"><CalendarDays size={17} className="text-blue-600" /><span className="mt-2 block text-[10px] text-slate-500">日程提醒</span><strong className="mt-0.5 block text-sm text-blue-600">已设置3项</strong></div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-3"><Images size={17} className="text-rose-500" /><span className="mt-2 block text-[10px] text-slate-500">轮播相册</span><strong className="mt-0.5 block text-sm text-rose-500">已上传24张</strong></div>
-              </div>
-            </section>
+
           </div>
         )}
 

@@ -1436,6 +1436,7 @@ button:active { transform: scale(.98); }
 .family-media-stage { min-height: 0; position: relative; flex: 1; display: grid; place-items: center; overflow: hidden; }
 .family-media-stage::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at center, transparent 10%, rgba(2,6,23,.22) 72%, rgba(2,6,23,.56)); }
 .family-media-stage > svg { position: relative; z-index: 1; width: 58px; height: 58px; color: rgba(255,255,255,.76); }
+.family-media-stage > :is(img, video) { position: relative; z-index: 1; width: 100%; max-height: 100%; object-fit: contain; }
 .family-media-stage > button { width: 42px; height: 42px; position: absolute; z-index: 2; top: 50%; display: grid; place-items: center; border: 0; border-radius: 50%; color: #fff; background: rgba(2,6,23,.58); transform: translateY(-50%); }
 .family-media-stage > button svg { width: 23px; height: 23px; }
 .family-preview-previous { left: 14px; }
@@ -1446,5 +1447,15 @@ button:active { transform: scale(.98); }
 .family-media-meta { min-height: 112px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 18px 24px; border-top: 1px solid rgba(255,255,255,.1); background: #020617; }
 .family-media-meta div { display: grid; gap: 7px; }
 .family-media-meta strong { font-size: 18px; }
+.family-media-like-bar { display: flex; align-items: center; gap: 14px; padding: 0 18px 20px; background: #020617; color: #e2e8f0; }
+.family-media-like-bar button { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid #475569; border-radius: 22px; background: #1e293b; color: #fff; }
+.family-media-like-bar button[aria-pressed="true"] { color: #fda4af; }
+.family-media-like-bar button[aria-pressed="true"] svg { fill: currentColor; }
+.family-media-like-bar svg { width: 20px; height: 20px; }
 .family-media-meta span { color: rgba(255,255,255,.56); font-size: 12px; }
 .family-media-meta > b { flex: none; padding: 6px 9px; border-radius: 999px; color: rgba(255,255,255,.72); background: rgba(255,255,255,.1); font-size: 11px; }
+.required-update-dialog { position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); margin: auto; padding: 24px; border: 0; border-radius: 18px; color: #0f172a; background: #fff; }
+.required-update-dialog::backdrop { background: rgb(15 23 42 / 72%); }
+.required-update-dialog h2 { margin: 0 0 12px; }
+.required-update-dialog p { margin: 12px 0; }
+.required-update-notes { white-space: pre-wrap; overflow-wrap: anywhere; }

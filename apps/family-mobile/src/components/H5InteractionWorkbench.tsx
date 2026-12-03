@@ -256,8 +256,9 @@ const acceptanceModulesByPage: Record<AcceptancePage, Array<{ value: AcceptanceM
 };
 
 const careFeedScenarios: Array<{ value: CareFeedScenario; label: string; description: string; status: string }> = [
-  { value: 'normal', label: '完整类型动态', description: '覆盖空间、用药、事项、活动报名、预约服务和亲情互动', status: '6类记录' },
-  { value: 'medication_overdue', label: '用药超时', description: '未确认用药置顶，并以需关注状态展示', status: '需关注' },
+  { value: 'normal', label: '当前老人实际动态', description: '读取有老人归属和事件时间的今日记录与计划，不补造旧记录。', status: '事实来源' },
+  { value: 'seven_types', label: '七类动态样式示例', description: '隔离内存示例，仅验收七类排列与未来计划，不写入真实事件。', status: '隔离示例' },
+  { value: 'medication_overdue', label: '用药超时', description: '隔离展示用药超时状态，不写入真实事件', status: '需关注' },
   { value: 'pending_only', label: '仅有待开始计划', description: '今天尚无已发生记录，仅展示后续计划', status: '待开始' },
   { value: 'no_records', label: '今日暂无动态', description: '服务正常，但今天没有记录或计划', status: '暂无动态' },
   { value: 'loading', label: '动态加载中', description: '正在读取今天的照护与互动记录', status: '加载中' },
@@ -1240,7 +1241,7 @@ export const H5InteractionWorkbench: React.FC<H5InteractionWorkbenchProps> = ({
                 <section aria-label="今日动态交互">
                   <h3 className="mb-2 text-[11px] font-extrabold text-slate-500">交互动作</h3>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button type="button" onClick={() => onCareFeedScenarioChange('normal')} className="rounded-lg bg-blue-600 px-2 py-2.5 text-[10px] font-bold text-white">查看完整类型</button>
+                    <button type="button" onClick={() => onCareFeedScenarioChange('seven_types')} className="rounded-lg bg-blue-600 px-2 py-2.5 text-[10px] font-bold text-white">查看完整类型</button>
                     <button type="button" onClick={() => onCareFeedScenarioChange('medication_overdue')} className="rounded-lg bg-amber-50 px-2 py-2.5 text-[10px] font-bold text-amber-800">用药超时</button>
                     <button type="button" onClick={onOpenMedicationDetails} className="col-span-2 rounded-lg bg-slate-900 px-2 py-2.5 text-[10px] font-bold text-white">打开超时用药详情</button>
                   </div>

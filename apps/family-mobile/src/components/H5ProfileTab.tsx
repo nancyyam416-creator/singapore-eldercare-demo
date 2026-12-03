@@ -1,3 +1,7 @@
+import { readChildProfile } from '../data/childProfile';
+import { H5PersonalProfile } from './H5PersonalProfile';
+import { H5Settings } from './H5Settings';
+import { H5MyAddress } from './H5MyAddress';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -16,6 +20,7 @@ import {
   MapPin,
   Phone,
   ShieldCheck,
+  Settings,
   UserRound
 } from 'lucide-react';
 import { BoundElder, ElderBindingScenario } from '../types';
@@ -50,11 +55,12 @@ export const H5ProfileTab: React.FC<H5ProfileTabProps> = ({
   onSwitchElder,
   onEnterElderHome
 }) => {
+  const [personalProfile, setPersonalProfile] = useState(readChildProfile);
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [error, setError] = useState('');
-  const [profileView, setProfileView] = useState<'main' | 'elder_binding' | 'request_records' | 'city'>('main');
+  const [profileView, setProfileView] = useState<'main' | 'elder_binding' | 'request_records' | 'city' | 'address' | 'settings' | 'personal'>('main');
   const [cityPreview, setCityPreview] = useState<{ scenario: string; sequence: number }>({ scenario: 'actual', sequence: 0 });
   useEffect(() => {
     const open = (event: Event) => { setCityPreview(previous => ({ scenario: (event as CustomEvent).detail, sequence: previous.sequence + 1 })); setProfileView('city'); };
@@ -173,6 +179,9 @@ export const H5ProfileTab: React.FC<H5ProfileTabProps> = ({
     );
   }
 
+  if (profileView === 'personal') return <H5PersonalProfile profile={personalProfile} onCancel={() => setProfileView('main')} onSaved={next => { setPersonalProfile(next); setProfileView('main'); }} />;
+  if (profileView === 'settings') return <H5Settings onBack={() => setProfileView('main')} onLogout={handleLogout} />;
+  if (profileView === 'address') return <H5MyAddress onBack={() => setProfileView('main')} />;
   if (profileView === 'city') return <H5MyCity key={cityPreview.sequence} scenario={cityPreview.scenario} onBack={() => setProfileView('main')} />;
 
   const requests = bindingState.requests.filter(request => request.applicantId === mockApplicantId);
@@ -201,23 +210,10 @@ export const H5ProfileTab: React.FC<H5ProfileTabProps> = ({
 
   return (
     <div className="p-4 pb-8 space-y-4 bg-slate-50 min-h-full">
-      <section className="px-1 py-3 text-slate-900">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-            <UserRound size={24} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-black">张女士</h2>
-              <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 rounded-full px-2 py-0.5">
-                已登录
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-1">138****8899</p>
-            <button type="button" onClick={() => { setCityPreview(previous => ({ scenario: 'actual', sequence: previous.sequence + 1 })); setProfileView('city'); }} className="mt-2 inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-blue-600"><MapPin size={14}/>我的城市<ChevronRight size={14}/></button>
-          </div>
-        </div>
-      </section>
+      <button type="button" aria-label="编辑个人资料" onClick={() => setProfileView('personal')} className="flex w-full items-center gap-3 px-1 py-3 text-left text-slate-900">
+        {personalProfile.avatar ? <img src={personalProfile.avatar} alt="我的头像" className="h-12 w-12 shrink-0 rounded-full object-cover"/> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600"><UserRound size={24}/></span>}
+        <span className="min-w-0 flex-1"><strong className="block truncate text-base font-black">{personalProfile.name}</strong><span className="mt-1 block text-xs text-slate-500">138****8899</span></span><ChevronRight size={18} className="text-slate-300"/>
+      </button>
 
       <section aria-labelledby="family-management-heading" className="space-y-3">
         <h2 id="family-management-heading" className="px-1 text-sm font-extrabold text-slate-900">我的家人</h2>
@@ -255,19 +251,14 @@ export const H5ProfileTab: React.FC<H5ProfileTabProps> = ({
 
       <section aria-label="快捷入口" className="space-y-3">
         <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">{[
+          { label: '我的地址', Icon: MapPin, action: () => setProfileView('address') },
           { label: '家人绑定申请', Icon: ClipboardList, action: () => setProfileView('request_records') },
-          { label: '家人在线协助', Icon: Headphones, action: onOpenAssistance }
+          { label: '家人在线协助（暂时不做）', Icon: Headphones, action: onOpenAssistance },
+          { label: '设置', Icon: Settings, action: () => setProfileView('settings') }
         ].map(({ label, Icon, action }) => <button key={label} type="button" onClick={action} className="flex min-h-18 w-full items-center gap-3 p-4 text-left"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><Icon size={19} /></span><span className="min-w-0 flex-1"><strong className="block text-sm text-slate-900">{label}</strong></span><ChevronRight size={17} className="text-slate-300" /></button>)}</div>
       </section>
 
-      <button
-        type="button"
-        onClick={handleLogout}
-        className="w-full py-4 text-slate-500 text-xs font-semibold flex items-center justify-center gap-2 hover:text-rose-600 transition-colors"
-      >
-        <LogOut size={16} />
-        退出登录
-      </button>
+
     </div>
   );
 };

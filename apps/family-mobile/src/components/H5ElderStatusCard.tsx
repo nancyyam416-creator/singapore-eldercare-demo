@@ -53,7 +53,6 @@ export const H5ElderStatusCard: React.FC<H5ElderStatusCardProps> = ({
   useEffect(() => setShowLocation(false), [parentProfile.name]);
   const state = scenarioCopy[scenario] ?? scenarioCopy.normal!;
   const phoneScenario: PhoneLocationScenario = scenario === 'phone_location_last' ? 'last' : scenario === 'phone_location_unshared' ? 'unshared' : scenario === 'phone_location_empty' ? 'empty' : parentProfile.name === '张健康' ? 'latest' : 'unshared';
-  const location = state.location ?? currentLocation;
 
   return (
     <section aria-label="老人状态卡" data-scenario={scenario} className="overflow-hidden rounded-[28px] border border-slate-800 bg-slate-900 p-4 shadow-lg shadow-slate-300/50">
@@ -76,11 +75,7 @@ export const H5ElderStatusCard: React.FC<H5ElderStatusCardProps> = ({
             <span className="shrink-0 text-[11px] font-semibold text-white/55">（{parentProfile.age}岁）</span>
             {onSwitchElder && <ChevronDown size={16} className="shrink-0 text-white/80" />}
           </button>
-          <div className="mt-1.5 flex min-w-0 items-center gap-1 text-[11px] font-semibold text-white/55">
-            <MapPin size={13} className={`shrink-0 ${state.tone === 'normal' ? 'text-emerald-400' : state.tone === 'warning' ? 'text-amber-300' : 'text-slate-400'}`} />
-            <span className={`shrink-0 font-bold ${state.tone === 'empty' ? 'text-white/60' : 'text-white/85'}`}>居家位置：{location}</span>
-          </div>
-          <p className="mt-1 text-[10px] text-white/45">{state.updatedAt}</p>
+
         </div>
 
         <button type="button" onClick={onOpenProfile} aria-label={`查看${parentProfile.name}的老人档案`} className="flex shrink-0 items-center gap-0.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-[10px] font-bold text-white/75 transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">

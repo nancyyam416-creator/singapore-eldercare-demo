@@ -1,3 +1,4 @@
+import { readChildProfile } from '../data/childProfile';
 import { initialServiceAssistanceRecords } from '../../../elder-miniapp/src/appointmentData';
 import { startSharedServiceContact, answerSharedServiceContact, askSharedElderIfFamilyHelpNeeded, startSharedFamilyServiceContact, submitSharedFamilyServiceContactResult, confirmSharedFamilyHandlingCompletion, isFamilyAssistanceRecord, isPendingServiceContact, upsertSharedServiceAssistanceRecord, normalizeServiceAssistanceRecord, serviceAssistanceExpiryMs, readSharedServiceAssistanceRecords, subscribeSharedServiceAssistanceRecords } from '../../../产品理解/90 原型与Mock素材/mock/服务协助记录共享Mock.js';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
@@ -33,12 +34,12 @@ export function selectServicePreview(group: string | null) { previewGroup = grou
 const makePreview = (help: boolean) => {
   const now = new Date(Date.now() - 10 * 60000).toISOString();
   const variants = help ? [
-    {}, { status: 'handling', handledBy: '张女士' },
+    {}, { status: 'handling', handledBy: readChildProfile().name },
     { status: 'handled', familyContactResult: 'appointment_confirmed' },
     { status: 'pending', requestedAt: new Date(Date.now() - 49 * 3600000).toISOString(), familyHelpRequestedAt: new Date(Date.now() - 49 * 3600000).toISOString() }
   ] : [
     { phoneActionType: 'phone_viewed' },
-    { phoneActionType: 'call_started', familyHelpInquiry: { actorName: '张女士' } },
+    { phoneActionType: 'call_started', familyHelpInquiry: { actorName: readChildProfile().name } },
     { phoneActionType: 'call_started', appointmentOutcome: 'appointment_confirmed' }
   ];
   return variants.map((variant, index) => {
@@ -51,7 +52,7 @@ const makePreview = (help: boolean) => {
       const elder = initialServiceAssistanceRecords[0].elder;
       return {
         id: `preview-event-${help}-${index}-${step}`, type, actorType: child ? 'family' : 'elder',
-        actorId: child ? 'child-current' : elder.id, actorName: child ? '张女士' : elder.name,
+        actorId: child ? 'child-current' : elder.id, actorName: child ? readChildProfile().name : elder.name,
         createdAt: new Date(Date.parse(started) + step * 3 * 60000).toISOString(),
         payload: type === 'family_service_contact_result_submitted' ? { result: 'appointment_confirmed' } : {},
       };
@@ -115,7 +116,6 @@ let records = initial();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const snapshot = () => records;
-const currentHandler = '张女士';
 const syncSharedRecords = () => {
   const shared = readSharedServiceAssistanceRecords().map((record) => ({ ...record, state: toStatus(record) }));
   const sharedIds = new Set(shared.map((record) => record.id));
@@ -130,7 +130,8 @@ export function ServiceAssistanceBadge() {
   const count = items.filter(item => item.state === '待处理' && isFamilyAssistanceRecord(item)).length;
   return count > 0 ? <span aria-label={`${count}条待处理协助`} className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold leading-4 text-white">{count}</span> : null;
 }
-export function H5BookingConfirmation({ visible, inline = false, onDetailChange }: { onDetailChange: (open: boolean) => void; visible: boolean; resetSignal: number; inline?: boolean }) {
+export function H5BookingConfirmation({ visible, inline = false, onDetailChange, initialRecordId, onRecordOpened }: { initialRecordId?: string; onRecordOpened?: () => void; onDetailChange: (open: boolean) => void; visible: boolean; resetSignal: number; inline?: boolean }) {
+  const currentHandler = readChildProfile().name;
   const stored = useSyncExternalStore(subscribe, snapshot);
   const [preview] = useState(() => previewGroup);
   const [examples, setExamples] = useState(() => preview ? [...makePreview(false), ...makePreview(true)] : demoBaseline);
@@ -152,7 +153,8 @@ export function H5BookingConfirmation({ visible, inline = false, onDetailChange 
     return () => window.removeEventListener('service-preview-select-filter', applyFilter);
   }, [preview, group, selectedStatus]);
   const visibleItems = !preview ? items : items.filter(item => group === 'all' || (group === 'help') === isFamilyAssistanceRecord(item)).filter(item => !selectedStatus || statusLabel(item) === selectedStatus);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialRecordId ?? null);
+  useEffect(() => { if (initialRecordId) onRecordOpened?.(); }, [initialRecordId]);
   const [simulatedCall, setSimulatedCall] = useState(false);
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('service-preview-can-return', { detail: simulatedCall }));

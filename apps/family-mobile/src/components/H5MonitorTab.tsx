@@ -1,3 +1,7 @@
+import { initialFamilyConversations } from '../data/mockData';
+import { readElderTimelineEvents, readElderTimelinePlans, subscribeElderTimelineEvents } from '../../../产品理解/90 原型与Mock素材/mock/老人动态事件共享';
+import { readSharedServiceAssistanceRecords, subscribeSharedServiceAssistanceRecords } from '../../../产品理解/90 原型与Mock素材/mock/服务协助记录共享Mock.js';
+import { readMediaLikeEvents, subscribeMediaLikes } from '../../../产品理解/90 原型与Mock素材/mock/家庭影像点赞共享';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -45,11 +49,13 @@ interface H5MonitorTabProps {
   setActivities?: React.Dispatch<React.SetStateAction<ActivityLog[]>>;
   orders: Order[];
   parentProfile: typeof import('../data/mockData').initialParentProfile;
-  onSwitchToOrders: () => void;
+  onSwitchToOrders: (recordId?: string) => void;
   onOpenElderProfile: () => void;
   onSwitchElder?: () => void;
   onOpenPhotoShare: () => void;
   onOpenFamilyMessages: () => void;
+  currentElderId: string;
+  photoBatches: import('../types').PublishedPhotoBatch[];
   familyMessages: SharedFamilyMessage[];
   onOpenFamilyPhotos: () => void;
   latestPhotoFeedback: { elderName: string; photoCount: number; videoCount: number; category: string; feedback: 'published' | 'viewed' | 'liked' } | null;
@@ -98,10 +104,11 @@ interface FamilyReceipt {
   detail: string;
   format?: 'voice' | 'text';
   durationSeconds?: number;
-  dayLabel: '今天' | '昨天';
+  dayLabel: string;
+  mediaId?: string;
 }
 
-type VoicePlaybackState = 'idle' | 'playing' | 'paused' | 'completed';
+type VoicePlaybackState = 'idle' | 'playing' | 'paused' | 'completed' | 'failed';
 
 const toMinutes = (value: string) => {
   const [hours, minutes] = value.split(':').map(Number);
@@ -244,8 +251,11 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
   parentProfile,
   onOpenElderProfile,
   onSwitchElder,
+  onSwitchToOrders,
   onOpenPhotoShare,
   onOpenFamilyMessages,
+  currentElderId,
+  photoBatches,
   familyMessages: sharedFamilyMessages,
   onOpenFamilyPhotos,
   latestPhotoFeedback,
@@ -280,9 +290,20 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
   const [selectedActivityDay, setSelectedActivityDay] = useState<string | null>(null);
   const [voicePlaybackStates, setVoicePlaybackStates] = useState<Record<string, VoicePlaybackState>>({});
   const [activeVoiceReceiptId, setActiveVoiceReceiptId] = useState<string | null>(null);
-  const [viewedFamilyReceiptIds, setViewedFamilyReceiptIds] = useState<Set<string>>(() => new Set(['like-1', 'like-2', 'message-3', 'like-3', 'like-4', 'like-5']));
+  const [viewedFamilyReceiptIds, setViewedFamilyReceiptIds] = useState<Set<string>>(() => new Set<string>(JSON.parse(localStorage.getItem('h5-receipts-read') || '[]')));
+  const isReceiptViewed = (id: string) => familyReceiptScenario === 'all_viewed' || viewedFamilyReceiptIds.has(id) || sharedFamilyMessages.some(message => message.id === id && ['viewed', 'listened'].includes(message.status));
   const [showFamilyReceipts, setShowFamilyReceipts] = useState(false);
-  const [familyReceiptFilter, setFamilyReceiptFilter] = useState<'all' | 'message' | 'photo_like'>('all');
+  useEffect(() => {
+    if (!showFamilyReceipts) return;
+    const screen = document.getElementById('h5-phone-screen');
+    const scroller = screen && Array.from(screen.children).find(node => node.classList.contains('overflow-y-auto')) as HTMLElement | undefined;
+    if (!scroller) return;
+    const top = scroller.scrollTop;
+    const overflow = scroller.style.overflowY;
+    scroller.style.overflowY = 'hidden';
+    return () => { scroller.style.overflowY = overflow; scroller.scrollTop = top; };
+  }, [showFamilyReceipts]);
+  const [familyReceiptFilter, setFamilyReceiptFilter] = useState<'all' | 'message' | 'text' | 'voice' | 'photo_like'>('all');
   const [showScoreDetails, setShowScoreDetails] = useState(false);
   const [expandedScoreRule, setExpandedScoreRule] = useState<'space' | 'schedule' | 'interaction' | null>(null);
   const unreadSharedFamilyMessages = sharedFamilyMessages.filter(message => message.sender === 'elder' && message.status === 'delivered');
@@ -319,9 +340,7 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
       ? { 'message-1': 'completed', 'message-2': 'completed', 'message-3': 'completed', 'message-yesterday': 'completed' }
       : {});
     setActiveVoiceReceiptId(null);
-    setViewedFamilyReceiptIds(familyReceiptScenario === 'all_viewed'
-      ? new Set(['like-1', 'message-1', 'like-2', 'message-2', 'like-3', 'message-3', 'like-4', 'like-5', 'message-yesterday'])
-      : new Set(['like-1', 'like-2', 'message-3', 'like-3', 'like-4', 'like-5']));
+
   }, [familyReceiptScenario]);
 
   useEffect(() => {
@@ -365,33 +384,28 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
     }
   }, [previewResetSignal]);
 
+  useEffect(() => { localStorage.setItem('h5-receipts-read', JSON.stringify([...viewedFamilyReceiptIds])); }, [viewedFamilyReceiptIds]);
   const activeVoicePlaybackState = activeVoiceReceiptId ? (voicePlaybackStates[activeVoiceReceiptId] ?? 'idle') : 'idle';
 
-  useEffect(() => {
-    if (!activeVoiceReceiptId || activeVoicePlaybackState !== 'playing') return;
-    const voiceId = activeVoiceReceiptId;
-    const timer = window.setTimeout(() => {
-      setVoicePlaybackStates(current => ({ ...current, [voiceId]: 'completed' }));
-    }, 2400);
-    return () => window.clearTimeout(timer);
-  }, [activeVoiceReceiptId, activeVoicePlaybackState]);
-
-  useEffect(() => {
-    if (!activeVoiceReceiptId || activeVoicePlaybackState !== 'completed') return;
-    const voiceId = activeVoiceReceiptId;
-    const timer = window.setTimeout(() => {
-      setViewedFamilyReceiptIds(current => new Set(current).add(voiceId));
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [activeVoiceReceiptId, activeVoicePlaybackState]);
-
+  const voiceAudioRef = useRef<{ id: string; audio: HTMLAudioElement } | null>(null);
+  const [voiceError, setVoiceError] = useState('');
+  useEffect(() => () => { voiceAudioRef.current?.audio.pause(); }, []);
   const handleVoicePlayback = (receiptId: string) => {
+    const message = sharedFamilyMessages.find(item => item.id === receiptId);
+    if (!message?.audioUrl) { setVoiceError('这条语音暂无原音频，无法播放。'); return; }
+    let player = voiceAudioRef.current;
+    if (player?.id !== receiptId) {
+      player?.audio.pause();
+      const audio = new Audio(message.audioUrl);
+      player = { id: receiptId, audio };
+      voiceAudioRef.current = player;
+      audio.onended = () => { setVoicePlaybackStates(current => ({ ...current, [receiptId]: 'completed' })); setViewedFamilyReceiptIds(current => new Set(current).add(receiptId)); };
+      audio.onerror = () => { setVoiceError('语音加载失败，请重试。'); setVoicePlaybackStates(current => ({ ...current, [receiptId]: 'failed' })); };
+    }
     setActiveVoiceReceiptId(receiptId);
-    setVoicePlaybackStates(current => {
-      const nextState = current[receiptId] === 'playing' ? 'paused' : 'playing';
-      const nextStates = Object.fromEntries(Object.entries(current).map(([id, state]) => [id, state === 'playing' ? 'paused' : state]));
-      return { ...nextStates, [receiptId]: nextState };
-    });
+    if (!player.audio.paused) { player.audio.pause(); setVoicePlaybackStates(current => ({ ...current, [receiptId]: 'paused' })); return; }
+    setVoiceError('');
+    player.audio.play().then(() => setVoicePlaybackStates(current => ({ ...Object.fromEntries(Object.entries(current).map(([id, state]) => [id, state === 'playing' ? 'paused' : state])), [receiptId]: 'playing' }))).catch(() => { setVoiceError('语音播放失败，请重试。'); setVoicePlaybackStates(current => ({ ...current, [receiptId]: 'failed' })); });
   };
 
   const openFamilyReceipts = (filter: FamilyReceiptFilter = 'all') => {
@@ -402,60 +416,56 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
   const openReceipt = (receipt: FamilyReceipt) => {
     setViewedFamilyReceiptIds(current => new Set(current).add(receipt.id));
     if (receipt.type === 'message') {
-      setShowFamilyReceipts(false);
-      onOpenFamilyMessages();
+      setTextReceipt(receipt);
       return;
     }
+    if (!receipt.mediaId) return;
+    sessionStorage.setItem('h5-open-media', receipt.mediaId);
     setShowFamilyReceipts(false);
     onOpenFamilyPhotos();
   };
 
+  const [, refreshReceiptLikes] = useState(0);
+  useEffect(() => subscribeMediaLikes(() => refreshReceiptLikes(n => n + 1)), []);
+  const [textReceipt, setTextReceipt] = useState<FamilyReceipt | null>(null);
+  const dateParts = (timestamp: string) => { const date = new Date(timestamp); return { dayLabel: date.toDateString() === new Date().toDateString() ? '今天' : date.toLocaleDateString('zh-CN'), time: date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) }; };
   const allFamilyReceipts: FamilyReceipt[] = [
-    { id: 'like-1', type: 'photo_like', dayLabel: '今天', time: '16:08', title: '妈妈喜欢你发的视频', detail: '周末家庭聚会' },
-    { id: 'message-1', type: 'message', dayLabel: '今天', time: '15:42', title: '妈妈发来一条语音', detail: '我今天去听讲座啦，挺好的。', format: 'voice', durationSeconds: 18 },
-    { id: 'like-2', type: 'photo_like', dayLabel: '今天', time: '14:56', title: '妈妈看过你发的视频', detail: '春日公园散步' },
-    { id: 'message-2', type: 'message', dayLabel: '今天', time: '13:20', title: '妈妈发来一条语音', detail: '中午已经吃过饭啦。', format: 'voice', durationSeconds: 9 },
-    { id: 'like-3', type: 'photo_like', dayLabel: '今天', time: '11:48', title: '妈妈给照片点了爱心', detail: '孩子们的旅行照' },
-    { id: 'message-3', type: 'message', dayLabel: '今天', time: '10:15', title: '妈妈回复了一条语音', detail: '知道啦，你也注意休息。', format: 'voice', durationSeconds: 12 },
-    { id: 'like-4', type: 'photo_like', dayLabel: '今天', time: '09:35', title: '妈妈给照片点了爱心', detail: '家庭聚餐' },
-    { id: 'like-5', type: 'photo_like', dayLabel: '今天', time: '08:52', title: '妈妈给照片点了爱心', detail: '小时候的老照片' },
-    { id: 'message-yesterday', type: 'message', dayLabel: '昨天', time: '20:15', title: '妈妈昨晚发来一条语音', detail: '明天记得早点休息。', format: 'voice', durationSeconds: 7 }
+    ...sharedFamilyMessages.filter(message => message.sender === 'elder' && (message.type === 'text' || message.type === 'voice')).map(message => ({ id: message.id, type: 'message' as const, ...dateParts(message.sentAtUtc), title: `${message.senderName}发来${message.type === 'voice' ? '语音' : '文字'}留言`, detail: message.text || '语音留言', format: message.type as 'text' | 'voice', durationSeconds: message.durationSeconds })),
+    ...readMediaLikeEvents().filter(event => event.actorId !== 'child-current').flatMap(event => {
+      const batch = photoBatches.find(batch => batch.publishStatus !== 'failed' && batch.withdrawStatus !== 'withdrawn' && batch.items.some(item => `${batch.publicationId}/${item.id}` === event.mediaId));
+      const item = batch?.items.find(item => `${batch.publicationId}/${item.id}` === event.mediaId);
+      return item ? [{ id: event.id, type: 'photo_like' as const, ...dateParts(event.createdAt), title: `${event.actorName}点赞了${item.type === 'video' ? '视频' : '照片'}`, detail: item.name, mediaId: event.mediaId }] : [];
+    })
   ];
   const todayFamilyReceipts = allFamilyReceipts.filter(item => item.dayLabel === '今天');
   const familyReceipts = familyReceiptScenario === 'message_only'
-    ? todayFamilyReceipts.filter(item => item.type === 'message')
+    ? allFamilyReceipts.filter(item => item.type === 'message')
     : familyReceiptScenario === 'photo_like_only'
-      ? todayFamilyReceipts.filter(item => item.type === 'photo_like')
+      ? allFamilyReceipts.filter(item => item.type === 'photo_like')
       : familyReceiptScenario === 'cross_day_unread'
         ? allFamilyReceipts
       : ['multiple', 'all_viewed'].includes(familyReceiptScenario)
-        ? todayFamilyReceipts
+        ? allFamilyReceipts
         : [];
   const todayVisibleFamilyReceipts = familyReceipts.filter(item => item.dayLabel === '今天');
   const todayFamilyPhotoLikeCount = todayVisibleFamilyReceipts.filter(item => item.type === 'photo_like').length;
   const familyMessageCount = familyReceipts.filter(item => item.type === 'message').length;
   const familyPhotoLikeCount = familyReceipts.filter(item => item.type === 'photo_like').length;
-  const latestMediaFeedbackTitle = latestPhotoFeedback
-    ? latestPhotoFeedback.videoCount > 0 && latestPhotoFeedback.photoCount > 0
-      ? `${latestPhotoFeedback.elderName}看过并喜欢你发的${latestPhotoFeedback.photoCount}张照片和${latestPhotoFeedback.videoCount}段视频`
-      : latestPhotoFeedback.videoCount > 0
-        ? `${latestPhotoFeedback.elderName}${latestPhotoFeedback.feedback === 'liked' ? '喜欢' : '看过'}你发的视频`
-        : `${latestPhotoFeedback.elderName}给${latestPhotoFeedback.photoCount}张照片点了爱心`
-    : `妈妈给${todayFamilyPhotoLikeCount}张照片点了爱心`;
-  const unviewedFamilyReceiptCount = familyReceipts.filter(item => !viewedFamilyReceiptIds.has(item.id)).length;
-  const hasUnviewedPhotoFeedback = familyReceipts.some(item => item.type === 'photo_like' && !viewedFamilyReceiptIds.has(item.id));
+  const latestMediaFeedbackTitle = familyReceipts.find(item => item.type === 'photo_like')?.title || '';
+  const unviewedFamilyReceiptCount = familyReceipts.filter(item => !isReceiptViewed(item.id) && !sharedFamilyMessages.some(message => message.id === item.id && ['viewed', 'listened'].includes(message.status))).length;
+  const hasUnviewedPhotoFeedback = familyReceipts.some(item => item.type === 'photo_like' && !isReceiptViewed(item.id));
   const familyReceiptMessages = familyReceipts.filter(item => item.type === 'message');
-  const featuredFamilyMessage = familyReceiptMessages.find(item => !viewedFamilyReceiptIds.has(item.id)) ?? familyReceiptMessages[0];
-  const featuredMessageViewed = featuredFamilyMessage ? viewedFamilyReceiptIds.has(featuredFamilyMessage.id) : false;
+  const featuredFamilyMessage = familyReceiptMessages.find(item => !isReceiptViewed(item.id)) ?? familyReceiptMessages[0];
+  const featuredMessageViewed = featuredFamilyMessage ? isReceiptViewed(featuredFamilyMessage.id) : false;
   const featuredVoicePlaybackState = featuredFamilyMessage
     ? (voicePlaybackStates[featuredFamilyMessage.id] ?? (featuredMessageViewed ? 'completed' : 'idle'))
     : 'idle';
   const featuredVoiceCompleted = featuredFamilyMessage?.format === 'voice' && featuredVoicePlaybackState === 'completed';
   const visibleFamilyReceiptsUnsorted = familyReceiptFilter === 'all'
     ? familyReceipts
-    : familyReceipts.filter(item => item.type === familyReceiptFilter);
+    : familyReceipts.filter(item => familyReceiptFilter === 'text' ? item.type === 'message' && item.format !== 'voice' : familyReceiptFilter === 'voice' ? item.format === 'voice' : item.type === familyReceiptFilter);
   const visibleFamilyReceipts = [...visibleFamilyReceiptsUnsorted].sort((a, b) => {
-    const viewedDifference = Number(viewedFamilyReceiptIds.has(a.id)) - Number(viewedFamilyReceiptIds.has(b.id));
+    const viewedDifference = Number(isReceiptViewed(a.id)) - Number(isReceiptViewed(b.id));
     if (viewedDifference !== 0) return viewedDifference;
     if (a.dayLabel !== b.dayLabel) return a.dayLabel === '今天' ? -1 : 1;
     return toMinutes(b.time) - toMinutes(a.time);
@@ -465,13 +475,13 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
       key: 'unviewed',
       label: '未查看',
       description: '优先处理',
-      receipts: visibleFamilyReceipts.filter(item => !viewedFamilyReceiptIds.has(item.id))
+      receipts: visibleFamilyReceipts.filter(item => !isReceiptViewed(item.id))
     },
     {
       key: 'viewed',
       label: '已查看',
       description: '按时间倒序',
-      receipts: visibleFamilyReceipts.filter(item => viewedFamilyReceiptIds.has(item.id))
+      receipts: visibleFamilyReceipts.filter(item => isReceiptViewed(item.id))
     }
   ].filter(group => group.receipts.length > 0);
 
@@ -1739,24 +1749,34 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
   const resolvedCareFeedScenario: CareFeedScenario = effectiveScenario === 'medication_overdue'
     ? 'medication_overdue'
     : careFeedScenario;
-  const careFeed = resolvedCareFeedScenario === 'medication_overdue'
-    ? [
-        { time: '19:00', type: '用药', text: '阿司匹林仍未确认', status: '需留意', tone: 'amber' },
-        { time: '16:15', type: '空间动态', text: '客厅检测到活动', status: '已记录', tone: 'space' },
-        { time: '09:30', type: '活动', text: '社区健康讲座', status: '已报名', tone: 'activity' }
-      ]
-    : resolvedCareFeedScenario === 'pending_only'
-      ? [
-          { time: '19:00', type: '计划', text: '阿司匹林肠溶片', status: '尚未开始', tone: 'future' }
-        ]
-      : [
-        { time: effectiveScenario === 'inactivity' ? '12:20' : '18:16', type: '空间动态', text: effectiveScenario === 'inactivity' ? '客厅最后一次检测到活动' : `在${healthStats.location}检测到活动`, status: '已记录', tone: effectiveScenario === 'inactivity' ? 'amber' : 'space' },
-        { time: '16:08', type: '亲情互动', text: '老人喜欢你发的家庭相册内容', status: '已互动', tone: 'interaction' },
-        { time: '15:30', type: '预约服务', text: '上门理疗服务', status: '已预约', tone: 'service' },
-        { time: '14:00', type: '其他事项', text: '午间测量事项', status: '已完成', tone: 'task' },
-        { time: '09:30', type: '活动', text: '社区健康讲座', status: '已报名', tone: 'activity' },
-        { time: '08:12', type: '用药', text: '晨间用药已确认', status: '已确认', tone: 'medication' }
-      ];
+  const [, refreshTimeline] = useState(0);
+  useEffect(() => { const update = () => refreshTimeline(n => n + 1); const a = subscribeElderTimelineEvents(update); const b = subscribeSharedServiceAssistanceRecords(update); const timer = window.setInterval(update, 60000); return () => { a(); b(); clearInterval(timer); }; }, []);
+  type FeedRow = { id: string; timestamp: number; future?: boolean; time: string; type: string; text: string; status: string; tone: string; receipt?: FamilyReceipt; serviceId?: string };
+  const now = new Date();
+  const isToday = (value: string) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' }) === now.toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
+  const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hour12: false });
+  const timelineEvents = readElderTimelineEvents().filter(event => event.elderId === currentElderId);
+  const actualCareFeed: FeedRow[] = [
+    ...timelineEvents.filter(event => isToday(event.occurredAt)).map(event => ({ id: event.id, timestamp: Date.parse(event.occurredAt), time: timeLabel(event.occurredAt), type: event.type === 'community' ? '社区活动' : event.type === 'medication' ? '用药' : '其他事项', text: event.title, status: event.status, tone: event.type === 'community' ? 'activity' : event.type === 'medication' ? 'medication' : 'task' })),
+    ...readElderTimelinePlans().filter(plan => plan.elderId === currentElderId && isToday(plan.scheduledAt) && !timelineEvents.some(event => event.sourceId === plan.id && event.scheduledAt === plan.scheduledAt)).map(plan => ({ id: plan.id, timestamp: Date.parse(plan.scheduledAt), future: Date.parse(plan.scheduledAt) > now.getTime(), time: timeLabel(plan.scheduledAt), type: plan.type === 'medication' ? '用药' : '其他事项', text: plan.title, status: plan.status === '已完成' ? '已完成' : Date.parse(plan.scheduledAt) < now.getTime() ? '待完成 · 已超时' : '待完成', tone: Date.parse(plan.scheduledAt) > now.getTime() ? 'future' : 'amber' })),
+    ...sharedFamilyMessages.filter(message => initialFamilyConversations.some(conversation => conversation.id === message.conversationId && conversation.elderId === currentElderId) && message.sender === 'elder' && ['text', 'voice'].includes(message.type) && isToday(message.sentAtUtc)).map(message => ({ id: message.id, timestamp: Date.parse(message.sentAtUtc), time: timeLabel(message.sentAtUtc), type: `亲情互动 · ${message.type === 'voice' ? '语音留言' : '文字留言'}`, text: `${message.senderName}发来${message.type === 'voice' ? '语音' : '文字'}`, status: isReceiptViewed(message.id) ? '已查看' : '未查看', tone: 'interaction', receipt: allFamilyReceipts.find(item => item.id === message.id) })),
+    ...readMediaLikeEvents().filter(event => event.actorId === currentElderId && isToday(event.createdAt)).flatMap(event => { const receipt = allFamilyReceipts.find(item => item.id === event.id); return receipt ? [{ id: event.id, timestamp: Date.parse(event.createdAt), time: timeLabel(event.createdAt), type: '亲情互动 · 相册点赞', text: receipt.title, status: '已点赞', tone: 'interaction', receipt }] : []; }),
+    ...readSharedServiceAssistanceRecords().filter(record => record.elder?.id === currentElderId && record.familyHelpRequestedAt && isToday(record.familyHelpRequestedAt)).map(record => ({ id: record.id, serviceId: record.id, timestamp: Date.parse(record.familyHelpRequestedAt), time: timeLabel(record.familyHelpRequestedAt), type: '特约服务协助', text: `请求家人联系${record.service?.itemName || record.service?.name || '服务商'}`, status: ({ pending: '待家人处理', handling: '家人处理中', handled: '家人已处理', expired: '已失效', cancelled: '已取消' } as Record<string, string>)[record.status] || '请查看服务协助记录', tone: 'service' }))
+  ].sort((a, b) => Number(Boolean(a.future)) - Number(Boolean(b.future)) || (a.future ? a.timestamp - b.timestamp : b.timestamp - a.timestamp));
+
+  const sampleRows: FeedRow[] = [
+    { id: 'sample-room', time: '08:10', type: '居家活动', text: '客厅有活动', status: '设备记录', tone: 'space', timestamp: 1 },
+    { id: 'sample-med', time: '08:30', type: '用药', text: '早餐后用药', status: '已完成', tone: 'medication', timestamp: 2 },
+    { id: 'sample-community', time: '10:00', type: '社区活动', text: '社区剪纸活动', status: '已报名', tone: 'activity', timestamp: 3 },
+    { id: 'sample-service', time: '11:00', type: '特约服务协助', text: '请求家人联系水管维修', status: '待家人处理', tone: 'service', timestamp: 4 },
+    { id: 'sample-voice', time: '12:00', type: '亲情互动 · 语音留言', text: '老人发来语音', status: '未查看', tone: 'interaction', timestamp: 5 },
+    { id: 'sample-like', time: '12:15', type: '亲情互动 · 相册点赞', text: '老人点赞家庭照片', status: '已点赞', tone: 'interaction', timestamp: 6 },
+    { id: 'sample-task', time: '18:00', type: '其他事项', text: '测量血压', status: '待完成', tone: 'future', timestamp: 7, future: true },
+  ];
+  const careFeed = resolvedCareFeedScenario === 'seven_types' ? [...sampleRows.filter(row => !row.future).reverse(), ...sampleRows.filter(row => row.future)]
+    : resolvedCareFeedScenario === 'pending_only' ? sampleRows.filter(row => row.future)
+    : resolvedCareFeedScenario === 'medication_overdue' ? [{ ...sampleRows[1], status: '待完成 · 已超时', tone: 'amber' }]
+    : actualCareFeed;
 
   return (
     <div className="p-4 space-y-4 pb-6" id="h5-monitor-tab">
@@ -2325,11 +2345,11 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
                   <strong className="truncate text-xs text-slate-900">{featuredFamilyMessage.title}</strong>
                   {!featuredMessageViewed && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" aria-label="未查看" />}
                 </span>
-                <span className="mt-1.5 block truncate text-[10px] text-slate-500">“{featuredFamilyMessage.detail}” · {featuredFamilyMessage.dayLabel}{featuredFamilyMessage.time} · {featuredFamilyMessage.durationSeconds}秒</span>
+                <span className="mt-1.5 block truncate text-[10px] text-slate-500">“{featuredFamilyMessage.detail}” · {featuredFamilyMessage.dayLabel}{featuredFamilyMessage.time} · {featuredFamilyMessage.format === 'voice' ? `${featuredFamilyMessage.durationSeconds}秒` : '文字留言'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleVoicePlayback(featuredFamilyMessage.id)}
+                onClick={() => featuredFamilyMessage.format === 'voice' ? handleVoicePlayback(featuredFamilyMessage.id) : openFamilyReceipts('message')}
                 aria-label={featuredVoicePlaybackState === 'playing' ? '暂停语音' : featuredVoicePlaybackState === 'paused' ? '继续播放语音' : featuredVoiceCompleted ? '重新播放语音' : '播放语音'}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-sm ${featuredVoiceCompleted ? 'bg-emerald-500 hover:bg-emerald-600' : featuredVoicePlaybackState === 'paused' ? 'bg-slate-400 hover:bg-slate-500' : 'bg-orange-500 hover:bg-orange-600'}`}
               >
@@ -2337,7 +2357,7 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
               </button>
           </div>}
 
-          {todayFamilyPhotoLikeCount > 0 && <button type="button" onClick={onOpenFamilyPhotos} className="flex w-full items-center gap-3.5 py-5 text-left hover:bg-rose-50/40">
+          {familyPhotoLikeCount > 0 && <button type="button" onClick={() => openFamilyReceipts('photo_like')} className="flex w-full items-center gap-3.5 py-5 text-left hover:bg-rose-50/40">
             <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-500" aria-hidden="true">
               <Images size={18} />
               <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-white shadow-sm"><Heart size={9} className="fill-rose-500 text-rose-500" /></span>
@@ -2354,12 +2374,12 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
         </div>}
       </section>
 
-      {showFamilyReceipts && (
-        <div className="absolute inset-0 z-[60] flex items-end bg-slate-950/40">
+      {showFamilyReceipts && createPortal(
+        <div className="absolute inset-0 z-[90] flex items-end bg-slate-950/40">
           <button type="button" aria-label="关闭互动记录" onClick={() => setShowFamilyReceipts(false)} className="absolute inset-0 cursor-default" />
           <section role="dialog" aria-modal="true" aria-labelledby="family-receipts-title" className="relative z-10 flex max-h-[78%] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl">
             <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-200" />
-            <header className="flex items-center justify-between border-b border-slate-100 px-4 pb-3 pt-2">
+            <header className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 pb-3 pt-2">
               <div>
                 <h3 id="family-receipts-title" className="text-base font-extrabold text-slate-900">互动记录</h3>
                 <p className="mt-0.5 text-[10px] text-slate-500">{unviewedFamilyReceiptCount > 0 ? `${unviewedFamilyReceiptCount}条未查看` : '已全部查看'} · 今日新增{todayVisibleFamilyReceipts.length}条</p>
@@ -2367,11 +2387,11 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
               <button type="button" onClick={() => setShowFamilyReceipts(false)} aria-label="关闭" className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500"><X size={16} /></button>
             </header>
 
-            <div className="grid grid-cols-3 gap-1 bg-slate-50 p-1.5">
+            <div className="grid shrink-0 grid-cols-3 gap-1 bg-slate-50 p-1.5">
               {([
                 { value: 'all', label: `全部 ${familyReceipts.length}` },
                 { value: 'message', label: `留言 ${familyMessageCount}` },
-                { value: 'photo_like', label: `影像反馈 ${familyPhotoLikeCount}` }
+                { value: 'photo_like', label: `点赞 ${familyPhotoLikeCount}` }
               ] as const).map(option => (
                 <button
                   key={option.value}
@@ -2385,10 +2405,11 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
               ))}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-2">
+            <div className="min-h-0 flex-1 min-h-0 overscroll-contain overflow-y-auto px-4 pb-2">
+              {visibleFamilyReceipts.length === 0 && <p className="py-8 text-center text-xs text-slate-400">{familyReceiptFilter === 'photo_like' ? '暂无点赞消息' : familyReceiptFilter === 'message' ? '暂无留言' : '暂无互动记录'}</p>}
               {groupedVisibleFamilyReceipts.map(group => (
                 <section key={group.key} aria-label={`${group.label}互动`} className="pt-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <div className="flex shrink-0 items-center justify-between border-b border-slate-100 pb-2">
                     <div className="flex items-center gap-2">
                       <strong className={`text-[11px] ${group.key === 'unviewed' ? 'text-blue-700' : 'text-slate-600'}`}>{group.label}</strong>
                       <span className={`rounded-full px-2 py-0.5 text-[8px] font-bold ${group.key === 'unviewed' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>{group.receipts.length}条</span>
@@ -2408,10 +2429,10 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
                         <div className="flex items-center gap-2">
                           <strong className={`truncate text-xs ${group.key === 'viewed' ? 'text-slate-600' : 'text-slate-900'}`}>{receipt.title}</strong>
                           {group.key === 'unviewed' && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-label="未查看" />}
-                          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-bold ${receipt.type === 'message' ? 'bg-orange-50 text-orange-700' : 'bg-rose-50 text-rose-700'}`}>{receipt.type === 'message' ? '语音留言' : '影像反馈'}</span>
+                          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-bold ${receipt.type === 'message' ? 'bg-orange-50 text-orange-700' : 'bg-rose-50 text-rose-700'}`}>{receipt.type === 'message' ? receipt.format === 'voice' ? '语音留言' : '文字留言' : '点赞消息'}</span>
                         </div>
                         <p className="mt-1 truncate text-[10px] text-slate-500">{receipt.detail}</p>
-                        <span className={`mt-1 block text-[9px] ${receipt.format === 'voice' && group.key === 'viewed' ? 'font-bold text-emerald-600' : 'text-slate-400'}`}>{receipt.dayLabel} {receipt.time}{receipt.format === 'voice' ? ` · ${receipt.durationSeconds}秒` : ''}{receipt.format === 'voice' && group.key === 'viewed' ? ' · 已播放' : group.key === 'viewed' ? ' · 已查看' : ' · 未查看'}</span>
+                        <span className={`mt-1 block text-[9px] ${receipt.format === 'voice' && group.key === 'viewed' ? 'font-bold text-emerald-600' : 'text-slate-400'}`}>{receipt.dayLabel} {receipt.time}{receipt.format === 'voice' && !sharedFamilyMessages.find(message => message.id === receipt.id)?.audioUrl ? ' · 暂无原音频，无法播放' : ''}{receipt.format === 'voice' ? ` · ${receipt.durationSeconds}秒` : ''}{receipt.format === 'voice' && group.key === 'viewed' ? ' · 已播放' : group.key === 'viewed' ? ' · 已查看' : ' · 未查看'}</span>
                       </div>
                       {receipt.format === 'voice' ? (
                         <button type="button" onClick={() => handleVoicePlayback(receipt.id)} aria-label={receiptVoicePlaybackState === 'playing' ? '暂停语音' : receiptVoicePlaybackState === 'completed' ? '重新播放语音' : '播放语音'} className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white ${receiptVoicePlaybackState === 'completed' ? 'bg-emerald-500' : receiptVoicePlaybackState === 'paused' ? 'bg-slate-400' : 'bg-orange-500'}`}>
@@ -2427,13 +2448,15 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 p-3">
+            {voiceError && <p role="alert" className="px-4 py-2 text-xs text-rose-600">{voiceError}</p>}
+            {textReceipt && <div className="border-t border-slate-100 p-4"><strong className="text-sm">{textReceipt.title}</strong><p className="mt-2 whitespace-pre-wrap text-sm">{textReceipt.detail}</p><button onClick={() => setTextReceipt(null)} className="mt-2 text-xs text-blue-600">收起留言</button></div>}
+            <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-slate-100 p-3">
               <button type="button" onClick={() => { setShowFamilyReceipts(false); onOpenFamilyMessages(); }} className="rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white">家庭留言</button>
               <button type="button" onClick={() => { setShowFamilyReceipts(false); onOpenFamilyPhotos(); }} className="rounded-xl bg-rose-50 py-2.5 text-xs font-bold text-rose-700">家庭相册</button>
             </div>
           </section>
         </div>
-      )}
+      , document.getElementById('h5-phone-screen') ?? document.body)}
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
         <div className="flex items-center gap-2 px-5 pb-3 pt-4">
@@ -2449,22 +2472,22 @@ export const H5MonitorTab: React.FC<H5MonitorTabProps> = ({
             </div>
           ) : resolvedCareFeedScenario === 'data_error' ? (
             <div className="flex flex-col items-center py-6 text-center" role="status"><AlertCircle size={22} className="text-rose-400" /><strong className="mt-2 text-xs text-slate-700">动态读取失败</strong><span className="mt-1 text-[10px] text-slate-400">请稍后重试</span></div>
-          ) : resolvedCareFeedScenario === 'no_records' ? (
+          ) : resolvedCareFeedScenario === 'no_records' || careFeed.length === 0 ? (
             <div className="flex flex-col items-center py-6 text-center"><Clock size={22} className="text-slate-300" /><strong className="mt-2 text-xs text-slate-700">今天还没有动态</strong><span className="mt-1 text-[10px] text-slate-400">活动或日程形成记录后会自动展示</span></div>
           ) : careFeed.map(item => {
             const rowContent = <>
               <span className="w-10 shrink-0 font-mono text-[10px] font-bold text-slate-400">{item.time}</span>
               <span className={`mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full ${item.tone === 'space' ? 'bg-emerald-500' : item.tone === 'medication' ? 'bg-blue-500' : item.tone === 'task' ? 'bg-violet-500' : item.tone === 'activity' ? 'bg-orange-500' : item.tone === 'service' ? 'bg-indigo-500' : item.tone === 'interaction' ? 'bg-rose-500' : item.tone === 'amber' ? 'bg-amber-500' : 'border border-dashed border-slate-400 bg-white'}`} />
-              <span className="min-w-0 flex-1 text-left"><span className="text-[10px] font-bold text-slate-400">{item.type}</span><strong className="mt-0.5 block truncate text-xs text-slate-800">{item.text}</strong></span>
+              <span className="min-w-0 flex-1 text-left"><span className="text-[10px] font-bold text-slate-400">{item.type}</span><strong className="mt-0.5 block text-xs text-slate-800">{item.text}</strong></span>
               <span className={`shrink-0 text-[10px] font-bold ${item.tone === 'space' ? 'text-emerald-700' : item.tone === 'medication' ? 'text-blue-700' : item.tone === 'task' ? 'text-violet-700' : item.tone === 'activity' ? 'text-orange-700' : item.tone === 'service' ? 'text-indigo-700' : item.tone === 'interaction' ? 'text-rose-700' : item.tone === 'amber' ? 'text-amber-700' : 'text-slate-400'}`}>{item.status}</span>
             </>;
-            const actionable = resolvedCareFeedScenario === 'medication_overdue' && item.type === '用药';
+            const actionable = Boolean(item.receipt || item.serviceId);
             return actionable ? (
-              <button key={`${item.time}-${item.type}`} type="button" onClick={() => { setMedicationContactStarted(false); setShowMedicationAttentionDetails(true); }} aria-haspopup="dialog" className="flex w-full gap-3 border-b border-slate-100 py-3 text-left last:border-b-0 hover:bg-amber-50/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+              <button key={item.id} type="button" onClick={() => { if (item.serviceId) { onSwitchToOrders(item.serviceId); return; } if (item.receipt) { if (item.receipt.format === 'voice') { openFamilyReceipts('message'); handleVoicePlayback(item.receipt.id); } else { openFamilyReceipts('all'); openReceipt(item.receipt); } } }} aria-haspopup="dialog" className="flex w-full gap-3 border-b border-slate-100 py-3 text-left last:border-b-0 hover:bg-amber-50/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
                 {rowContent}<ChevronRight size={14} className="mt-1 shrink-0 text-slate-300" />
               </button>
             ) : (
-              <div key={`${item.time}-${item.type}`} className={`flex gap-3 border-b border-slate-100 py-3 last:border-b-0 ${item.tone === 'future' ? 'opacity-55' : ''}`}>{rowContent}</div>
+              <div key={item.id} className={`flex gap-3 border-b border-slate-100 py-3 last:border-b-0 ${item.tone === 'future' ? 'opacity-55' : ''}`}>{rowContent}</div>
             );
           })}
         </div>
