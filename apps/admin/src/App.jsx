@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import activityTaichiCover from "./activity-taichi.svg";
 import activitySafetyCover from "./activity-safety.svg";
 import activityMusicCover from "./activity-music.svg";
@@ -26,6 +26,7 @@ import {
 import { AcceptanceWorkbench } from "./AcceptanceWorkbench";
 import { ComponentCenter } from "./ComponentCenter";
 import { AdminConfirm, AdminDrawer, AdminModal, AdminToast } from "./AdminOverlay";
+import { ProjectAddressPicker } from "./ProjectAddressPicker";
 import {
   CommunityMembersPage,
   PlatformRoleManagementPage,
@@ -2503,7 +2504,20 @@ function ProjectDrawer({ project, adminMember, allMembers, onClose, onSave }) {
     adminEmail: adminMember?.email || "",
   });
   const [errors, setErrors] = useState({});
-  const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+  const [addressSelection, setAddressSelection] = useState(() => project?.placeId ? { placeId: project.placeId } : project?.mockAddressId ? { mockAddressId: project.mockAddressId } : null);
+  const [addressPickerOpen, setAddressPickerOpen] = useState(false);
+  const addressPickerVisited = useRef(false);
+  const closeAddressPicker = useCallback(() => setAddressPickerOpen(false), []);
+  const update = (field, value) => {
+    if ((field === "country" || field === "address") && value !== form[field]) setAddressSelection(null);
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+  const chooseAddress = ({ address, country, ...selection }) => {
+    setForm((current) => ({ ...current, address, country }));
+    setAddressSelection(selection);
+    setErrors((current) => ({ ...current, address: "", country: "" }));
+    closeAddressPicker();
+  };
   const save = () => {
     const nextErrors = {};
     if (!form.name.trim()) nextErrors.name = "请输入社区名称";
@@ -2519,10 +2533,13 @@ function ProjectDrawer({ project, adminMember, allMembers, onClose, onSave }) {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
     const { adminUsername, adminName, adminPhone, adminEmail, ...projectForm } = form;
-    const nextProject = Object.fromEntries(Object.entries({ ...project, ...projectForm }).filter(([key]) => key !== "weatherLocation").map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]));
+    const nextProject = Object.fromEntries(Object.entries({ ...project, ...projectForm }).filter(([key]) => !["weatherLocation", "placeId", "mockAddressId"].includes(key)).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]));
+    if (addressSelection?.placeId) nextProject.placeId = addressSelection.placeId;
+    else if (addressSelection?.mockAddressId) nextProject.mockAddressId = addressSelection.mockAddressId;
     const nextAdminMember = isEditing ? adminMember : { ...adminMember, username: adminUsername.trim(), name: adminName.trim(), phone: adminPhone.trim(), email: adminEmail.trim(), status: adminMember?.status || "已启用" };
     onSave(nextProject, nextAdminMember);
   };
+  if (addressPickerOpen) return <ProjectAddressPicker selection={addressSelection} address={form.address} country={form.country} onSelect={chooseAddress} onClose={closeAddressPicker}/>;
   return (
     <div className="drawer-layer">
       <button className="drawer-backdrop" aria-label="关闭" onClick={onClose}/>
@@ -2533,7 +2550,13 @@ function ProjectDrawer({ project, adminMember, allMembers, onClose, onSave }) {
           <label><span>社区名称 *</span><input value={form.name} onChange={(event) => update("name", event.target.value)} placeholder="请输入社区名称"/>{errors.name && <small className="field-error">{errors.name}</small>}</label>
           <h3>项目位置</h3>
           <label><span>国家/地区 *</span><input value={form.country} onChange={(event) => update("country", event.target.value)} placeholder="例如：新加坡"/>{errors.country && <small className="field-error">{errors.country}</small>}</label>
-          <label><span>详细地址 *</span><input value={form.address} onChange={(event) => update("address", event.target.value)} placeholder="请输入项目服务点详细地址"/>{errors.address && <small className="field-error">{errors.address}</small>}</label>
+          <div className="project-address-field">
+            <span id="project-address-label">详细地址 *</span>
+            <button className="project-address-trigger" type="button" aria-haspopup="dialog" aria-labelledby="project-address-label project-address-value" autoFocus={addressPickerVisited.current} onClick={() => { addressPickerVisited.current = true; setAddressPickerOpen(true); }}>
+              <span id="project-address-value" className={form.address ? "" : "project-address-placeholder"}>{form.address || "在地图上选择地址"}</span><MapPin size={17} aria-hidden="true"/>
+            </button>
+            {errors.address && <small className="field-error">{errors.address}</small>}
+          </div>
           <h3>联系信息</h3>
           <div className="form-row"><label><span>项目联系人</span><input value={form.contact} onChange={(event) => update("contact", event.target.value)} placeholder="请输入联系人"/></label><label><span>联系电话</span><input value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="+65"/></label></div>
           {!isEditing && <>
