@@ -5,6 +5,7 @@ import activityMusicCover from "./activity-music.svg";
 import activityHealthCover from "./activity-health.svg";
 import u2gLogo from "./u2g-logo.png";
 import communityLifeMock from "../../产品理解/90 原型与Mock素材/mock/社区生活跨端统一Mock.json";
+import { communityActivityRecommendationNow, communityActivitySourceBounds, isCommunityActivityRecommendationSource, publishSharedCommunityActivityRecommendations } from "../../产品理解/90 原型与Mock素材/mock/社区活动推荐共享Mock.js";
 import { readSharedCommunityAnnouncements, setSharedCommunityAnnouncementStatus, subscribeSharedCommunityAnnouncements, upsertSharedCommunityAnnouncement } from "../../产品理解/90 原型与Mock素材/mock/社区公告共享Mock.js";
 import serviceCategoryMock from "../../产品理解/90 原型与Mock素材/mock/特约服务分类统一Mock.json";
 import tabletActivationMock from "../../产品理解/90 原型与Mock素材/mock/设备激活跨端统一Mock.json";
@@ -883,6 +884,7 @@ const recommendationTypes = [
   { key: "announcement", label: "社区公告" },
   { key: "life_info", label: "生活资讯" },
   { key: "alert", label: "警惕事项" },
+  { key: "activity", label: "社区活动" },
   { key: "third_party_entertainment", label: "第三方娱乐" },
 ];
 
@@ -925,13 +927,13 @@ function findSourceRecommendation(items, sourceId, type) {
 function dedupeSourceRecommendations(items) {
   const keepBySource = new Map();
   items.forEach((item) => {
-    if (!item.sourceId || item.type === "third_party_entertainment") return;
+    if (!item.sourceId || item.type === "third_party_entertainment" || item.type === "activity") return;
     const key = `${item.type}:${item.sourceId}`;
     if (!keepBySource.has(key)) keepBySource.set(key, findSourceRecommendation(items, item.sourceId, item.type)?.id);
   });
   return items
-    .filter((item) => !item.sourceId || item.type === "third_party_entertainment" || keepBySource.get(`${item.type}:${item.sourceId}`) === item.id)
-    .map((item) => item.sourceId && item.type !== "third_party_entertainment" ? { ...item, sourceManaged: true } : item);
+    .filter((item) => !item.sourceId || ["third_party_entertainment", "activity"].includes(item.type) || keepBySource.get(`${item.type}:${item.sourceId}`) === item.id)
+    .map((item) => item.sourceId && !["third_party_entertainment", "activity"].includes(item.type) ? { ...item, sourceManaged: true } : item);
 }
 
 const recommendationMockNow = "2026-08-21T10:00";
@@ -949,7 +951,7 @@ const initialRecommendationStrategies = [
   { id: "REC-010", projectId: "PRJ-001", name: "Spotify", type: "third_party_entertainment", sourceId: "ENT-002", sourceName: "Spotify", sourceUpdatedAt: "2026-10-23 10:00", thirdPartyUrl: "https://open.spotify.com/", startsAt: "2026-08-20T08:00", endsAt: "2026-08-31T23:59", enabled: true, displayOrder: 3, durationSeconds: 25, afterView: "continue", createdAt: "2026-08-20T16:20" },
 ];
 
-function getRecommendationAvailability(item, now = recommendationMockNow) {
+function getRecommendationAvailability(item, now = item.type === "activity" ? communityActivityRecommendationNow() : recommendationMockNow) {
   if (!item.enabled) return "已停用";
   if (item.sourceUnavailable) return "来源不可用";
   if (item.startsAt > now) return "未生效";
@@ -963,7 +965,8 @@ function sortRecommendations(items) {
 }
 
 function isRecommendationScheduledForDate(item, date) {
-  return !item.sourceUnavailable && item.enabled && item.startsAt.slice(0, 10) <= date && item.endsAt.slice(0, 10) >= date;
+  return !item.sourceUnavailable && item.enabled && item.startsAt.slice(0, 10) <= date && item.endsAt.slice(0, 10) >= date
+    && (item.type !== "activity" || (!item.activityEndsAt || `${date}T00:00` < item.activityEndsAt) && (!item.activityPublishedAt || `${date}T23:59` >= item.activityPublishedAt));
 }
 
 function getRecommendationDayItems(items, date) {
@@ -2671,7 +2674,7 @@ function ReminderPoliciesPage({ policies }) {
   </>;
 }
 
-function RecommendationStrategyPage({ strategies, reminderPolicies, communityName, acceptanceScenario = "normal", calendarInsert, onCreate, onEdit, onToggle, onDelete }) {
+function RecommendationStrategyPage({ strategies, reminderPolicies, communityName, acceptanceScenario = "normal", calendarInsert, onCreate, onEdit, onToggle, onDelete, activitySyncError }) {
   const [query, setQuery] = useState("");
   const [type, setType] = useState("全部类型");
   const [status, setStatus] = useState("全部状态");
@@ -2708,6 +2711,7 @@ function RecommendationStrategyPage({ strategies, reminderPolicies, communityNam
   useEffect(() => {
     try {
       window.localStorage.setItem(recommendationScheduleOverrideStorageKey, JSON.stringify(scheduleOverrides));
+      window.dispatchEvent(new Event("u2g:recommendation-schedule-updated"));
     } catch {
       // 原型环境禁用存储时保留当前会话状态。
     }
@@ -2755,6 +2759,7 @@ function RecommendationStrategyPage({ strategies, reminderPolicies, communityNam
       : defaultDayConfigs(date));
   const dayItems = (date, overrides = scheduleOverrides) => dayConfigs(date, overrides).map((config) => {
     const item = strategies.find((candidate) => candidate.id === config.itemId) || automaticDayItems(date).find((candidate) => candidate.id === config.itemId);
+    if (item?.type === "activity" && !item.automatic && !isRecommendationScheduledForDate(item, date)) return null;
     return item ? { ...item, ...config, dayDurationSeconds: config.durationSeconds, dayAfterView: config.afterView } : null;
   }).filter(Boolean);
   const selectedDayItems = dayItems(selectedDate);
@@ -2795,6 +2800,12 @@ function RecommendationStrategyPage({ strategies, reminderPolicies, communityNam
     const source = strategies.find((item) => item.id === calendarInsert.itemId);
     if (!source) return;
     handledCalendarInsertRef.current = calendarInsert.token;
+    const month = new Date(`${calendarInsert.date}T12:00:00`);
+    setCalendarMonth({ year: month.getFullYear(), month: month.getMonth() });
+    if (source.type === "activity" && !isRecommendationScheduledForDate(source, calendarInsert.date)) {
+      setSelectedDate(calendarInsert.date);
+      return;
+    }
     const currentItems = dayItems(calendarInsert.date);
     if (!currentItems.some((item) => item.id === source.id)) setDayItems(calendarInsert.date, [...currentItems, source]);
     setSelectedDate(calendarInsert.date);
@@ -2853,6 +2864,7 @@ function RecommendationStrategyPage({ strategies, reminderPolicies, communityNam
 
   return (
     <>
+      {activitySyncError && <p className="field-error" role="alert">{activitySyncError}</p>}
       <div className="page-heading"><div><h1>推荐策略</h1><p>配置老人端推荐内容的展示顺序、有效时间与轮换参数</p></div><button className="primary-button" onClick={() => onCreate(activeView === "calendar" ? selectedDate : undefined)}><Plus size={16}/>新增推荐内容</button></div>
       <div className="recommendation-calendar-summary"><div><div className="admin-metric-heading"><span>当前可展示</span><MetricHelp label="当前可展示指标说明" content="当前已启用、来源可用且处于生效时间的推荐内容"/></div><b>{recommendationStatusCounts["可展示"]}<small>条</small></b></div><div><div className="admin-metric-heading"><span>未生效</span><MetricHelp label="未生效指标说明" content="已启用、来源可用，但生效时间尚未到达的推荐内容"/></div><b>{recommendationStatusCounts["未生效"]}<small>条</small></b></div><div><div className="admin-metric-heading"><span>已失效</span><MetricHelp label="已失效指标说明" content="已启用、来源可用，但失效时间已过的推荐内容"/></div><b>{recommendationStatusCounts["已失效"]}<small>条</small></b></div><div><div className="admin-metric-heading"><span>已停用</span><MetricHelp label="已停用指标说明" content={`当前已停用的推荐内容${unavailableSourceCount ? `；另有 ${unavailableSourceCount} 条来源不可用内容未计入四项状态` : ""}`}/></div><b>{recommendationStatusCounts["已停用"]}<small>条</small></b></div></div>
       <div className="service-module-tabs recommendation-view-tabs" role="tablist" aria-label="推荐策略视图"><button type="button" role="tab" aria-selected={activeView === "calendar"} className={activeView === "calendar" ? "active" : ""} onClick={() => setActiveView("calendar")}>推荐日历</button><button type="button" role="tab" aria-selected={activeView === "content"} className={activeView === "content" ? "active" : ""} onClick={() => { setActiveView("content"); setDateFilterEnabled(false); }}>推荐计划</button></div>
@@ -2905,7 +2917,7 @@ function formatLocalDateTimeInput(date = new Date(), dateOverride = "") {
   return `${localDate}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertainmentEntries, currentProject, onClose, onSave }) {
+function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertainmentEntries, activities = [], currentProject, onClose, onSave }) {
   const contentResources = (type) => safetyNews
     .filter((item) => item.type === type && getCommunityContentStatus(item) === "已发布")
     .map((item) => ({ id: item.id, name: item.title, category: item.type, summary: item.description || item.content, date: item.updatedAt, status: "已发布" }));
@@ -2913,6 +2925,9 @@ function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertai
     announcement: { label: "社区公告", items: contentResources("社区公告") },
     life_info: { label: "生活资讯", items: contentResources("生活资讯") },
     alert: { label: "警惕事项", items: contentResources("警惕事项") },
+    activity: { label: "社区活动", items: activities
+      .filter(item => isCommunityActivityRecommendationSource(item, currentProject?.id))
+      .map(item => ({ id: item.id, name: item.title, category: item.activityScopeName, summary: item.description, date: item.updatedAt || item.publishedAt, status: "已发布", endAt: item.endAt, publishedAt: item.publishedAt })) },
     third_party_entertainment: { label: "平台娱乐入口", items: entertainmentEntries.map((item) => ({ id: item.id, name: item.name, category: item.category, summary: item.description, date: item.updatedAt, status: "已启用", url: item.entryUrl })) },
   };
   const [form, setForm] = useState(() => {
@@ -2924,11 +2939,13 @@ function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertai
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
   const isEditing = Boolean(record);
   const isThirdParty = form.type === "third_party_entertainment";
+  const isActivity = form.type === "activity" && !form.automatic;
   const currentGroup = resourceGroups[form.type];
-  const selectedResource = currentGroup?.items.find((item) => item.id === form.sourceId) || (currentGroup && form.sourceId ? { id: form.sourceId, name: form.sourceName, date: form.sourceUpdatedAt, category: recommendationTypes.find((item) => item.key === form.type)?.label, summary: "当前推荐已关联的来源内容", status: isThirdParty ? "已停用" : "已发布", url: form.thirdPartyUrl } : null);
+  const activeResource = currentGroup?.items.find((item) => item.id === form.sourceId);
+  const selectedResource = activeResource || (currentGroup && form.sourceId ? { id: form.sourceId, name: form.sourceName, date: form.sourceUpdatedAt, category: recommendationTypes.find((item) => item.key === form.type)?.label, summary: "当前推荐已关联的来源内容", status: isActivity ? "来源不可用" : isThirdParty ? "已停用" : "已发布", url: form.thirdPartyUrl } : null);
   const changeType = (type) => setForm((current) => ({ ...current, type, sourceId: "", sourceName: "", sourceUpdatedAt: "", thirdPartyUrl: "" }));
   const selectResource = (resource) => {
-    setForm((current) => ({ ...current, sourceId: resource.id, sourceName: resource.name, sourceUpdatedAt: resource.date, thirdPartyUrl: resource.url || "", name: resource.url ? resource.name : current.name || resource.name }));
+    setForm((current) => ({ ...current, sourceId: resource.id, sourceName: resource.name, sourceUpdatedAt: resource.date, thirdPartyUrl: resource.url || "", name: resource.url || current.type === "activity" && current.name === current.sourceName ? resource.name : current.name || resource.name }));
     setErrors((current) => ({ ...current, sourceId: "" }));
     setResourcePickerOpen(false);
   };
@@ -2939,9 +2956,16 @@ function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertai
     if (!isThirdParty && !form.name.trim()) nextErrors.name = "请输入内容名称";
     if (!form.startsAt || !form.endsAt) nextErrors.validity = "请选择生效和失效时间";
     if (form.startsAt && form.endsAt && form.startsAt >= form.endsAt) nextErrors.validity = "失效时间必须晚于生效时间";
+    if (isActivity && (!isEditing || form.enabled)) {
+      if (!activeResource) nextErrors.sourceId = "请选择当前社区已发布且未结束的活动";
+      else {
+        const { publishAt, endAt } = communityActivitySourceBounds(activeResource);
+        if (form.startsAt >= endAt || form.endsAt < publishAt) nextErrors.validity = "推荐时段须与活动发布后、结束前的时段有交集";
+      }
+    }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
-    const { sourceUnavailable: _sourceUnavailable, audience: _audience, displayOrder: _displayOrder, ...cleanForm } = form;
+    const { sourceUnavailable: _sourceUnavailable, activityEndsAt: _activityEndsAt, activityPublishedAt: _activityPublishedAt, audience: _audience, displayOrder: _displayOrder, ...cleanForm } = form;
     const source = isEditing ? {
       type: record.type,
       sourceId: record.sourceId,
@@ -2955,7 +2979,8 @@ function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertai
       sourceUpdatedAt: selectedResource.date,
       thirdPartyUrl: isThirdParty ? selectedResource.url : "",
     };
-    onSave({ ...cleanForm, ...source, scheduleDate: presetDate || "", name: isThirdParty ? source.sourceName : form.name.trim(), enabled: form.enabled, ...(isEditing ? { displayOrder: record.displayOrder } : {}), durationSeconds: Number(form.durationSeconds) });
+    const result = onSave({ ...cleanForm, ...source, ...(isActivity ? { activityId: source.sourceId, activityRecommendationConfigured: true } : {}), scheduleDate: presetDate || (isActivity && !isEditing ? form.startsAt.slice(0, 10) : ""), name: isThirdParty ? source.sourceName : form.name.trim(), enabled: form.enabled, ...(isEditing ? { displayOrder: record.displayOrder } : {}), durationSeconds: Number(form.durationSeconds) });
+    if (result?.ok === false) setErrors({ sourceId: result.message });
   };
   return (
     <div className="drawer-layer">
@@ -2967,7 +2992,9 @@ function RecommendationStrategyDrawer({ record, presetDate, safetyNews, entertai
           {!isEditing && <><label><span>内容类型 *</span><select className="select-control form-select-native" value={form.type} onChange={(event) => changeType(event.target.value)}>{recommendationTypes.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
           <div className="recommendation-resource-field"><span>{isThirdParty ? "娱乐入口" : "关联内容"} *</span><button type="button" className={`strategy-resource-picker-trigger ${selectedResource ? "selected" : ""}`} onClick={() => setResourcePickerOpen(true)}>{selectedResource ? <><span><b>{selectedResource.name}</b><small>{selectedResource.id} · {isThirdParty ? selectedResource.url : `更新 ${selectedResource.date}`}</small></span><em>更换</em></> : <><span><b>请选择{currentGroup.label}</b><small>{isThirdParty ? "只能引用平台已启用的娱乐入口" : "推荐必须关联一条当前社区已发布的来源内容"}</small></span><em>选择</em></>}</button>{errors.sourceId && <small className="field-error">{errors.sourceId}</small>}</div></>}
           <label><span>内容名称 *</span><input value={form.name} disabled={isThirdParty} onChange={(event) => update("name", event.target.value)} placeholder="例如：明早一起练太极"/>{errors.name && <small className="field-error">{errors.name}</small>}</label>
+          {isActivity && isEditing && <div className="recommendation-resource-field"><span>关联活动</span><b>{selectedResource?.name || "活动待确认"}</b><small className="assist-text">{selectedResource?.status}</small>{errors.sourceId && <small className="field-error">{errors.sourceId}</small>}</div>}
           <div className="form-row"><label><span>生效时间 *</span><input type="datetime-local" value={form.startsAt} onChange={(event) => update("startsAt", event.target.value)}/></label><label><span>失效时间 *</span><input type="datetime-local" value={form.endsAt} onChange={(event) => update("endsAt", event.target.value)}/></label></div>{errors.validity && <small className="field-error">{errors.validity}</small>}
+          {isActivity && <small className="assist-text">按新加坡时间排期；活动下架或结束后不再推荐，报名按活动自身规则。</small>}
           <label><span>启用状态 *</span><div className="strategy-enable-options compact-options"><button type="button" className={form.enabled ? "active" : ""} onClick={() => update("enabled", true)}><b>启用</b></button><button type="button" className={!form.enabled ? "active" : ""} onClick={() => update("enabled", false)}><b>停用</b></button></div></label>
         </div></div>
         <footer><button className="secondary-button" onClick={onClose}>取消</button><button className="primary-button" onClick={save}>保存内容</button></footer>
@@ -2997,7 +3024,7 @@ function RecommendationResourcePicker({ group, selectedId, onClose, onConfirm })
     <header><div><h3>选择{group.label}</h3></div><button className="icon-button" onClick={onClose}><X size={18}/></button></header>
     <div className="recommendation-resource-filters"><label><span>搜索资源</span><div className="input-wrap"><Search size={16}/><input autoFocus value={draftFilters.query} onChange={(event) => setDraftFilters((current) => ({ ...current, query: event.target.value }))} onKeyDown={(event) => { if (event.key === "Enter") setFilters(draftFilters); }} placeholder="标题、摘要、分类或日期"/></div></label><label><span>内容分类</span><select className="select-control form-select-native" value={draftFilters.category} onChange={(event) => setDraftFilters((current) => ({ ...current, category: event.target.value }))}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label><div><button className="primary-button" onClick={() => setFilters(draftFilters)}><Search size={15}/>查询</button><button className="secondary-button" onClick={reset}><RefreshCw size={15}/>重置</button></div></div>
     <div className="recommendation-resource-toolbar"><span>共 {rows.length} 条可用资源</span><span>最新内容优先</span></div>
-    <div className="recommendation-resource-list">{rows.map((item) => <button type="button" key={item.id} className={`recommendation-resource-item ${selected === item.id ? "selected" : ""}`} onClick={() => setSelected(item.id)}><span className="resource-radio"/><span className="resource-main"><span><b>{item.name}</b><StatusTag>{item.status}</StatusTag></span><small>{item.summary || "暂无内容摘要"}</small></span><span className="resource-category"><small>分类</small><b>{item.category || "未分类"}</b></span><span className="resource-date"><small>上传/更新时间</small><b>{item.date || "时间待补充"}</b></span></button>)}{!rows.length && <div className="elderly-picker-empty"><Search size={22}/><b>未找到匹配资源</b><span>请调整搜索词或内容分类</span></div>}</div>
+    <div className="recommendation-resource-list">{rows.map((item) => <button type="button" key={item.id} className={`recommendation-resource-item ${selected === item.id ? "selected" : ""}`} onClick={() => setSelected(item.id)}><span className="resource-radio"/><span className="resource-main"><span><b>{item.name}</b><StatusTag>{item.status}</StatusTag></span><small>{item.summary || "暂无内容摘要"}</small></span><span className="resource-category"><small>分类</small><b>{item.category || "未分类"}</b></span><span className="resource-date"><small>上传/更新时间</small><b>{item.date || "时间待补充"}</b></span></button>)}{!rows.length && <div className="elderly-picker-empty"><Search size={22}/><b>{group.label === "社区活动" && !group.items.length ? "当前社区暂无可推荐的活动" : "未找到匹配资源"}</b><span>{group.label === "社区活动" && !group.items.length ? "活动发布后、结束前可加入推荐。" : "请调整搜索词或内容分类"}</span></div>}</div>
     <footer><span>{selectedResource ? `已选择：${selectedResource.name}` : "请选择一条资源"}</span><div><button className="secondary-button" onClick={onClose}>取消</button><button className="primary-button" disabled={!selectedResource} onClick={() => onConfirm(selectedResource)}>确认选择</button></div></footer>
   </section></div>;
 }
@@ -4961,6 +4988,8 @@ export function App() {
     }
   });
   const [recommendationCalendarInsert, setRecommendationCalendarInsert] = useState(null);
+  const [activityRecommendationSyncError, setActivityRecommendationSyncError] = useState("");
+  const [activityRecommendationMinute, setActivityRecommendationMinute] = useState(communityActivityRecommendationNow);
   const [communityStaff, setCommunityStaff] = useState(initialCommunityStaff);
   const [communityMembers, setCommunityMembers] = useState(readCommunityMembers);
   const [roles, setRoles] = useState(readRoles);
@@ -5216,8 +5245,22 @@ export function App() {
   const scopedServiceBookings = useMemo(() => serviceBookings.filter((booking) => booking.projectId === currentProject?.id), [serviceBookings, currentProject?.id]);
   const serviceReviewSummaries = useMemo(() => Object.fromEntries(serviceCatalog.map((service) => [service.id, getServiceReviewSummary([service.id, ...(service.legacyServiceIds || [])])])), [serviceBookings, serviceCatalog]);
   const scopedRecommendationStrategies = useMemo(() => recommendationStrategies
-    .filter((record) => record.type !== "activity" && (record.projectId || "PRJ-001") === currentProject?.id)
+    .filter((record) => record.type === "activity"
+      ? record.activityRecommendationConfigured && record.projectId === currentProject?.id
+      : (record.projectId || "PRJ-001") === currentProject?.id)
     .map((record) => {
+      if (record.type === "activity") {
+        const activityId = record.activityId || record.sourceId;
+        const activity = scopedCommunityActivities.find(item => item.id === activityId);
+        const { publishAt, endAt } = communityActivitySourceBounds(activity);
+        return { ...record, activityId, sourceName: activity?.title || record.sourceName,
+          activityPublishedAt: publishAt, activityEndsAt: endAt,
+          enabled: Boolean(record.activityRecommendationConfigured && record.enabled),
+          sourceSyncEnabled: Boolean(record.activityRecommendationConfigured && record.enabled),
+          sourceStatus: !activity ? "未找到来源活动" : activity.isOffline ? "已下架" : endAt && endAt <= activityRecommendationMinute ? "已结束" : publishAt && publishAt <= activityRecommendationMinute ? "已发布" : "未发布",
+          sourceUnavailable: !isCommunityActivityRecommendationSource(activity, record.projectId, activityRecommendationMinute),
+        };
+      }
       if (record.type === "third_party_entertainment") {
         const entry = leisureEntertainmentEntries.find((item) => item.id === record.sourceId);
         return { ...record, name: entry?.name || record.name, sourceName: entry?.name || record.sourceName, thirdPartyUrl: entry?.entryUrl || record.thirdPartyUrl, sourceUnavailable: !entry?.enabled };
@@ -5226,7 +5269,7 @@ export function App() {
       if (!source) return record;
       const sourceStatus = getCommunityContentStatus(source);
       return { ...record, sourceSyncEnabled: Boolean(source.syncToRecommendation), sourceStatus, sourceUnavailable: !isCommunityContentAvailable(source) };
-    }), [recommendationStrategies, currentProject?.id, leisureEntertainmentEntries, scopedSafetyNews]);
+    }), [recommendationStrategies, currentProject?.id, leisureEntertainmentEntries, scopedSafetyNews, scopedCommunityActivities, activityRecommendationMinute]);
   const activeLabel = useMemo(() => allMenuGroups.flatMap((group) => group.items).find((item) => item.key === safeActive)?.label, [safeActive]);
   const elderlyDetailRecord = (platformMode === "platform" ? elderlyRecords : scopedElderlyRecords).find((record) => record.id === elderlyDetailId);
   const relativeDetailRecord = (platformMode === "platform" ? relativeAccounts : scopedRelativeAccounts).find((account) => account.id === relativeDetailId);
@@ -5424,6 +5467,24 @@ export function App() {
   useEffect(() => {
     window.localStorage.setItem("u2g-right-recommendations-v19-created-at-order", JSON.stringify(recommendationStrategies));
   }, [recommendationStrategies]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setActivityRecommendationMinute(communityActivityRecommendationNow()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const publish = () => {
+      try {
+        const overrides = JSON.parse(window.localStorage.getItem(recommendationScheduleOverrideStorageKey) || "{}");
+        publishSharedCommunityActivityRecommendations(recommendationStrategies, communityActivities, overrides);
+        setActivityRecommendationSyncError("");
+      } catch {
+        setActivityRecommendationSyncError("活动推荐未能同步到中控屏预览，请检查浏览器存储后重试。");
+      }
+    };
+    publish();
+    window.addEventListener("u2g:recommendation-schedule-updated", publish);
+    return () => window.removeEventListener("u2g:recommendation-schedule-updated", publish);
+  }, [recommendationStrategies, communityActivities]);
 
 
   useEffect(() => {
@@ -5720,17 +5781,26 @@ export function App() {
   const saveRecommendationStrategy = (strategy) => {
     const { scheduleDate, ...savedStrategy } = strategy;
     const nextSyncEnabled = Boolean(savedStrategy.enabled);
+    if (savedStrategy.type === "activity") {
+      const activity = communityActivities.find(item => item.id === savedStrategy.activityId && item.projectId === currentProject?.id);
+      if (savedStrategy.projectId !== currentProject?.id || ((!savedStrategy.id || nextSyncEnabled) && !isCommunityActivityRecommendationSource(activity, currentProject?.id))) {
+        return { ok: false, message: "请选择当前社区已发布且未结束的活动。" };
+      }
+      if (recommendationStrategies.some(item => item.type === "activity" && item.activityRecommendationConfigured && item.projectId === savedStrategy.projectId && item.activityId === savedStrategy.activityId && item.id !== savedStrategy.id)) {
+        return { ok: false, message: "该活动已有推荐计划，请编辑原计划。" };
+      }
+    }
     let savedItemId = savedStrategy.id;
     if (savedStrategy.id) {
       const linkedSource = recommendationStrategies.find((item) => item.id === savedStrategy.id);
       setRecommendationStrategies((items) => items.reduce((result, item) => {
-        const sameSource = linkedSource?.sourceId && item.sourceId === linkedSource.sourceId && item.type === linkedSource.type;
+        const sameSource = linkedSource?.type !== "activity" && linkedSource?.sourceId && item.sourceId === linkedSource.sourceId && item.type === linkedSource.type;
         if (sameSource && item.id !== savedStrategy.id) return result;
-        result.push(item.id === strategy.id ? { ...item, ...savedStrategy, enabled: nextSyncEnabled && !item.sourceUnavailable, sourceSyncEnabled: nextSyncEnabled, sourceManaged: Boolean(linkedSource?.sourceId) } : item);
+        result.push(item.id === strategy.id ? { ...item, ...savedStrategy, enabled: nextSyncEnabled && (item.type === "activity" || !item.sourceUnavailable), sourceSyncEnabled: nextSyncEnabled, sourceManaged: Boolean(linkedSource?.sourceId) } : item);
         return result;
       }, []));
     } else {
-      const linkedSource = savedStrategy.type === "third_party_entertainment" ? null : findSourceRecommendation(recommendationStrategies, savedStrategy.sourceId, savedStrategy.type);
+      const linkedSource = ["third_party_entertainment", "activity"].includes(savedStrategy.type) ? null : findSourceRecommendation(recommendationStrategies, savedStrategy.sourceId, savedStrategy.type);
       if (linkedSource) {
         savedItemId = linkedSource.id;
         setRecommendationStrategies((items) => items.reduce((result, item) => {
@@ -5757,6 +5827,20 @@ export function App() {
   const toggleRecommendationStrategy = (id) => {
     const target = recommendationStrategies.find((item) => item.id === id);
     if (!target) return;
+    if (target.type === "activity") {
+      if (target.activityRecommendationConfigured && target.enabled) {
+        setRecommendationStrategies(items => items.map(item => item.id === id ? { ...item, enabled: false, sourceSyncEnabled: false } : item));
+        return;
+      }
+      const activity = scopedCommunityActivities.find(item => item.id === (target.activityId || target.sourceId));
+      const { publishAt, endAt } = communityActivitySourceBounds(activity);
+      if (!target.activityRecommendationConfigured || !isCommunityActivityRecommendationSource(activity, target.projectId) || target.startsAt >= endAt || target.endsAt < publishAt) {
+        setDrawer({ kind: "recommendation", record: scopedRecommendationStrategies.find(item => item.id === id) });
+        return;
+      }
+      setRecommendationStrategies(items => items.map(item => item.id === id ? { ...item, enabled: true, sourceSyncEnabled: true } : item));
+      return;
+    }
     const nextSyncEnabled = !(target.sourceSyncEnabled ?? target.enabled);
     setRecommendationStrategies((items) => items.map((item) => item.id === id || (target.sourceId && item.sourceId === target.sourceId && item.type === target.type) ? { ...item, enabled: nextSyncEnabled && !item.sourceUnavailable, sourceSyncEnabled: nextSyncEnabled } : item));
     if (["announcement", "life_info", "alert"].includes(target.type)) setSafetyNews((items) => items.map((item) => item.id === target.sourceId ? { ...item, syncToRecommendation: nextSyncEnabled } : item));
@@ -6292,7 +6376,7 @@ export function App() {
               : safeActive === "familyAlbums"
                 ? <FamilyAlbumBatchManagementPage batches={scopedAlbumBatches} elderlyRecords={scopedElderlyRecords} relatives={scopedRelativeAccounts} onViewBatch={(batch) => setDrawer({ kind: "familyAlbumBatch", batchId: batch.id })}/>
               : safeActive === "recommendations"
-                ? <RecommendationStrategyPage strategies={scopedRecommendationStrategies} reminderPolicies={reminderPolicies.filter((item) => item.enabled && !item.queueExcluded)} communityName={currentProject?.name} acceptanceScenario={recommendationScenario} calendarInsert={recommendationCalendarInsert} onCreate={(presetDate) => setDrawer({ kind: "recommendation", presetDate })} onEdit={(record) => setDrawer({ kind: "recommendation", record })} onToggle={toggleRecommendationStrategy} onDelete={deleteRecommendationStrategy}/>
+                ? <RecommendationStrategyPage strategies={scopedRecommendationStrategies} activitySyncError={activityRecommendationSyncError} reminderPolicies={reminderPolicies.filter((item) => item.enabled && !item.queueExcluded)} communityName={currentProject?.name} acceptanceScenario={recommendationScenario} calendarInsert={recommendationCalendarInsert} onCreate={(presetDate) => setDrawer({ kind: "recommendation", presetDate })} onEdit={(record) => setDrawer({ kind: "recommendation", record })} onToggle={toggleRecommendationStrategy} onDelete={deleteRecommendationStrategy}/>
               : safeActive === "activities"
                 ? <CommunityActivityPage records={communityActivityRecords} registrations={scopedRegistrations} activityCategories={scopedActivityCategories} communityName={currentProject?.name} loadError={communityActivityScenario === "loadError" ? "活动数据加载失败" : ""} onRetry={() => setCommunityActivityScenario("normal")} onCreate={() => setDrawer({ kind: "activity", mode: "edit" })} onView={(record) => setDrawer({ kind: "activity", mode: "view", record })} onEdit={(record) => setDrawer({ kind: "activity", mode: "edit", record })} onUnpublish={unpublishCommunityActivity} onRestore={restoreCommunityActivity} onViewRegistrations={(record) => setDrawer({ kind: "activityRegistrations", record })}/>
               : safeActive === "communityStaff"
@@ -6351,7 +6435,7 @@ export function App() {
         if (!batch) return null;
         return <FamilyAlbumBatchDetailDrawer batch={batch} elderly={scopedElderlyRecords.find((item) => item.id === batch.elderlyId)} uploader={scopedRelativeAccounts.find((item) => item.id === batch.uploaderId)} onClose={() => setDrawer(null)}/>;
       })()}
-      {drawer?.kind === "recommendation" && <RecommendationStrategyDrawer key={drawer.record?.id || `new-recommendation-${drawer.presetDate || "default"}`} record={drawer.record} presetDate={drawer.presetDate} safetyNews={scopedSafetyNews} entertainmentEntries={leisureEntertainmentEntries.filter((item) => item.enabled)} currentProject={currentProject} onClose={() => setDrawer(null)} onSave={saveRecommendationStrategy}/>}
+      {drawer?.kind === "recommendation" && <RecommendationStrategyDrawer key={drawer.record?.id || `new-recommendation-${drawer.presetDate || "default"}`} record={drawer.record} presetDate={drawer.presetDate} safetyNews={scopedSafetyNews} activities={scopedCommunityActivities} entertainmentEntries={leisureEntertainmentEntries.filter((item) => item.enabled)} currentProject={currentProject} onClose={() => setDrawer(null)} onSave={saveRecommendationStrategy}/>}
       {drawer?.kind === "activity" && <CommunityActivityDrawer key={`${drawer.mode}-${drawer.record?.id || "new-activity"}`} mode={drawer.mode} activityCategories={scopedActivityCategories} currentProject={currentProject} record={drawer.record} onClose={() => setDrawer(null)} onSave={saveCommunityActivity} onAddActivityCategory={addCommunityActivityCategory} onSetLiveMockState={setCommunityActivityLiveMockState}/>}
       {drawer?.kind === "activityRegistrations" && <ActivityRegistrationsDrawer activity={drawer.record} registrations={scopedRegistrations} elderlyRecords={scopedElderlyRecords} onClose={() => setDrawer(null)}/>}
       {drawer?.kind === "communityStaff" && <CommunityStaffDrawer key={drawer.record?.id || `new-community-staff-${currentProjectId}`} record={drawer.record} currentProject={currentProject} nextDisplayOrder={Math.max(0, ...scopedCommunityStaff.map((item) => Number(item.displayOrder) || 0)) + 1} onClose={() => setDrawer(null)} onSave={saveCommunityStaff}/>}

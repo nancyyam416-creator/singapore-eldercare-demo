@@ -89,11 +89,12 @@ export interface CommunityActivity {
   title: string;
   time: string;
   location: string;
-  spotsLeft: number;
+  spotsLeft?: number;
   tag: string;
   imageUrl: string;
   description?: string;
   contact?: string;
+  participationUnavailableReason?: string;
   status?: 'registration' | 'ongoing' | 'ended' | 'cancelled';
   liveEnabled: boolean;
   liveStatus: 'not_started' | 'live' | 'ended';

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import TabletSimulator from "./components/TabletSimulator";
 import ControlCenterHome from "./components/ControlCenterHome";
 import EmergencyModal, { type EmergencyAcceptanceScenario } from "./components/EmergencyModal";
@@ -63,6 +63,14 @@ import {
   type HomeNotificationQueueItem,
 } from "./home-notification-queue";
 import { ensurePreviewStateBaseline } from "./preview-state-baseline";
+import {
+  getActivityRecommendationProject,
+  getHomePreviewTime,
+  readHomeActivityRecommendations,
+  subscribeSharedCommunityActivityRecommendations,
+  toHomeActivityRecommendation,
+  toRecommendedActivity,
+} from "./community-activity-recommendations";
 import "./control-center.css";
 
 ensurePreviewStateBaseline();
@@ -424,6 +432,9 @@ export default function App() {
   const [securityInformationMode, setSecurityInformationMode] = useState<"security" | "alert">("security");
   const [returnToCommunityLife, setReturnToCommunityLife] = useState(false);
   const [communityActivityInitialId, setCommunityActivityInitialId] = useState<string | null>(null);
+  const [openedActivityRecommendation, setOpenedActivityRecommendation] = useState<{
+    id: string; activityId: string; projectId: string;
+  } | null>(null);
   const [communityAlertInitialId, setCommunityAlertInitialId] = useState<string | null>(null);
   const [autoPlaySafetyInformation, setAutoPlaySafetyInformation] = useState(false);
   const [safetyReadIds, setSafetyReadIds] = useState<string[]>(readStoredSafetyIds);
@@ -652,6 +663,66 @@ export default function App() {
     },
   ]);
 
+  const recommendationProjectId = isDeviceActivated
+    ? getActivityRecommendationProject(activationContractState, elderProfileMock.communityId)
+    : null;
+  const presetActivityProjectId = getActivityRecommendationProject(createInitialActivationContractState(), elderProfileMock.communityId);
+  const [activityRecommendationSnapshot, setActivityRecommendationSnapshot] = useState<{
+    projectId: string;
+    timeKey: string | null;
+    minute: number;
+    rows: ReturnType<typeof readHomeActivityRecommendations>;
+  } | null>(null);
+  const recommendationSnapshotIsCurrent = activityRecommendationSnapshot?.projectId === recommendationProjectId
+    && activityRecommendationSnapshot?.timeKey === acceptanceTimeOverride;
+  const activityRecommendationRows = recommendationSnapshotIsCurrent ? activityRecommendationSnapshot?.rows : undefined;
+  const activityRecommendations = useMemo(() => activityRecommendationRows?.map(toHomeActivityRecommendation) ?? [], [activityRecommendationRows]);
+  const openedRecommendationRow = openedActivityRecommendation && recommendationProjectId === openedActivityRecommendation.projectId
+    ? activityRecommendationRows?.find((row) => row.id === openedActivityRecommendation.id && row.activityId === openedActivityRecommendation.activityId)
+    : null;
+  const communityDetailActivities = openedRecommendationRow && activityRecommendationSnapshot
+    ? [
+      ...activities.filter((activity) => activity.id !== openedRecommendationRow.activityId),
+      toRecommendedActivity(
+        openedRecommendationRow,
+        new Date(activityRecommendationSnapshot.minute * 60_000),
+        activities.find((activity) => activity.id === openedRecommendationRow.activityId),
+      ),
+    ]
+    : activities;
+  const refreshActivityRecommendations = (projectId: string) => {
+    const now = getHomePreviewTime(acceptanceTimeOverride);
+    const minute = Math.floor(now.getTime() / 60_000);
+    const rows = readHomeActivityRecommendations(projectId, now);
+    setActivityRecommendationSnapshot((current) => (
+      current?.projectId === projectId && current.timeKey === acceptanceTimeOverride
+        && current.minute === minute && JSON.stringify(current.rows) === JSON.stringify(rows)
+        ? current
+        : { projectId, timeKey: acceptanceTimeOverride, minute, rows }
+    ));
+    return rows;
+  };
+
+  useEffect(() => {
+    if (!recommendationProjectId) return;
+    const refresh = () => refreshActivityRecommendations(recommendationProjectId);
+    refresh();
+    const unsubscribe = subscribeSharedCommunityActivityRecommendations(refresh);
+    // Time-based expiry needs to be reevaluated even when the shared data is unchanged.
+    const timer = window.setInterval(refresh, 1000);
+    return () => { unsubscribe(); window.clearInterval(timer); };
+  }, [acceptanceTimeOverride, recommendationProjectId]);
+
+  useEffect(() => {
+    if (!openedActivityRecommendation) return;
+    const projectChanged = openedActivityRecommendation.projectId !== recommendationProjectId;
+    if (!projectChanged && (!recommendationSnapshotIsCurrent || openedRecommendationRow)) return;
+    setIsCommunityActivitiesOpen(false);
+    setCommunityActivityInitialId(null);
+    setOpenedActivityRecommendation(null);
+    setHomeRecommendationKind(null);
+  }, [openedActivityRecommendation, openedRecommendationRow, recommendationProjectId, recommendationSnapshotIsCurrent]);
+
   // 8. Security anti-scam advisories
   const [scamTips] = useState<AntiScamTip[]>([
     {
@@ -829,6 +900,7 @@ export default function App() {
     setIsSchedulePageOpen(false);
     setIsCommunityLifeOpen(false);
     setIsCommunityActivitiesOpen(false);
+    setOpenedActivityRecommendation(null);
     setIsSecurityInformationOpen(false);
     setIsSpecialServicesOpen(false);
     setIsEntertainmentHubOpen(false);
@@ -1484,19 +1556,35 @@ export default function App() {
             onOpenSchedule={() => setIsSchedulePageOpen(true)}
             onOpenCommunity={() => {
               setHomeRecommendationKind(null);
+              setOpenedActivityRecommendation(null);
+              setCommunityActivityInitialId(null);
               setIsAcceptanceCommunityContext(false);
               setReturnToCommunityLife(false);
               setCommunityActivityAcceptanceScenario("default");
               setIsCommunityActivitiesOpen(true);
             }}
-            onOpenRecommendation={(kind, contentId) => {
-              setHomeRecommendationKind(kind);
+            activityRecommendations={activityRecommendations}
+            showPresetActivityRecommendation={Boolean(recommendationProjectId && recommendationProjectId === presetActivityProjectId)}
+            onOpenRecommendation={(kind, recommendation) => {
               if (kind === "community") {
+                const activityId = recommendation?.activityId;
+                if (!activityId || !recommendationProjectId) return;
+                const rows = refreshActivityRecommendations(recommendationProjectId);
+                const sharedId = recommendation.sharedActivityRecommendationId;
+                if (sharedId ? !rows.some((row) => row.id === sharedId && row.activityId === activityId)
+                  : recommendationProjectId !== presetActivityProjectId
+                    || rows.some((row) => row.activityId === activityId)
+                    || !activities.some((activity) => activity.id === activityId)) return;
+                setOpenedActivityRecommendation(sharedId ? { id: sharedId, activityId, projectId: recommendationProjectId } : null);
+                setHomeRecommendationKind("community");
                 setReturnToCommunityLife(false);
+                setIsAcceptanceCommunityContext(false);
                 setCommunityActivityAcceptanceScenario("default");
+                setCommunityActivityInitialId(activityId);
                 setIsCommunityActivitiesOpen(true);
                 return;
               }
+              setHomeRecommendationKind(kind);
               if (kind === "security") {
                 openSafetyInformation(false);
                 return;
@@ -1715,14 +1803,15 @@ export default function App() {
         />
 
         <CommunityActivitiesPage
-          isOpen={isCommunityActivitiesOpen}
-          initialActivityId={communityActivityInitialId ?? (homeRecommendationKind === "community" ? "act-1" : null)}
+          isOpen={isCommunityActivitiesOpen && (!openedActivityRecommendation || Boolean(openedRecommendationRow))}
+          initialActivityId={communityActivityInitialId}
           acceptanceScenario={communityActivityAcceptanceScenario}
           acceptanceRevision={acceptanceCommunityRevision}
           onClose={() => {
             setIsCommunityActivitiesOpen(false);
             setCommunityActivityAcceptanceScenario("default");
             setCommunityActivityInitialId(null);
+            setOpenedActivityRecommendation(null);
             if (returnToCommunityLife) {
               setReturnToCommunityLife(false);
               setIsCommunityLifeOpen(true);
@@ -1731,7 +1820,7 @@ export default function App() {
               setIsAcceptanceCommunityContext(false);
             }
           }}
-          activities={activities}
+          activities={communityDetailActivities}
         />
 
         <SecurityInformationPage

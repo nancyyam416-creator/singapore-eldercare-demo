@@ -73,7 +73,9 @@ interface HomeTaskRailProps {
   onOpenContacts: () => void;
   onOpenAlbum: () => void;
   onOpenAssistant: () => void;
-  onOpenRecommendation: (kind: HomeRecommendationKind, contentId?: string) => void;
+  onOpenRecommendation: (kind: HomeRecommendationKind, recommendation?: HomeRecommendationConfig) => void;
+  activityRecommendations: HomeRecommendationConfig[];
+  showPresetActivityRecommendation: boolean;
   acceptanceRightContentScenario?: AcceptanceRightContentScenario;
   acceptanceRightContentApplySignal?: number;
   acceptanceRightContentActionSignal?: number;
@@ -98,6 +100,8 @@ export default function HomeTaskRail({
   onOpenAlbum,
   onOpenAssistant,
   onOpenRecommendation,
+  activityRecommendations,
+  showPresetActivityRecommendation,
   acceptanceRightContentScenario = "default",
   acceptanceRightContentApplySignal = 0,
   acceptanceRightContentActionSignal = 0,
@@ -138,13 +142,17 @@ export default function HomeTaskRail({
     })
     .sort((first, second) => reminderTimestamp(first) - reminderTimestamp(second));
 
+  const recommendationPool = useMemo(() => [
+    ...HOME_RECOMMENDATION_CONFIGS.filter((item) => item.kind !== "community"
+      || (showPresetActivityRecommendation && !activityRecommendations.some((row) => row.activityId === item.activityId))),
+    ...activityRecommendations,
+  ], [activityRecommendations, showPresetActivityRecommendation]);
   const recommendationConfigs = useMemo(() => acceptanceRightContentScenario === "no-content"
     || acceptanceRightContentScenario === "next-day-exit"
     || acceptanceRightContentScenario === "ai-assistant-fallback"
     || acceptanceRightContentScenario === "same-priority-event-content"
-    || dailyRecommendationsExpired
-    ? HOME_RECOMMENDATION_CONFIGS.map((item) => ({ ...item, enabled: false }))
-    : HOME_RECOMMENDATION_CONFIGS.map((item) => (
+    ? []
+    : recommendationPool.filter((item) => !dailyRecommendationsExpired || item.sharedActivityRecommendationId).map((item) => (
       ["third-party-entertainment", "third-party-entertainment-failure"].includes(acceptanceRightContentScenario)
         ? { ...item, enabled: item.kind === "entertainment" }
         : acceptanceRightContentScenario === "single-recommendation"
@@ -152,7 +160,7 @@ export default function HomeTaskRail({
         : acceptanceRightContentScenario === "recommendation-order"
           ? { ...item, displayDurationMs: 3_200 }
           : item
-    )), [acceptanceRightContentScenario, dailyRecommendationsExpired]);
+    )), [acceptanceRightContentScenario, dailyRecommendationsExpired, recommendationPool]);
   const eligibleRecommendations = useMemo(() => getEligibleRecommendationConfigs(
     recommendationConfigs,
     now,
@@ -162,6 +170,7 @@ export default function HomeTaskRail({
   const activeRecommendation = eligibleRecommendations.find((item) => item.contentId === activeRecommendationId)
     ?? eligibleRecommendations[0]
     ?? null;
+  const recommendationOrderKey = JSON.stringify(eligibleRecommendations.map((item) => item.contentId));
 
   useEffect(() => () => {
     if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
@@ -201,6 +210,7 @@ export default function HomeTaskRail({
     activeRecommendation?.contentId,
     activeRecommendation?.displayDurationMs,
     isInteractionLocked,
+    recommendationOrderKey,
   ]);
 
   useEffect(() => {
@@ -424,6 +434,8 @@ export default function HomeTaskRail({
       ? [aiFallbackIncomingItem]
     : [...timeItems, ...familyItems, recommendationItem].slice(0, 1);
   const mergedItems = isInteractionLocked && frozenRightContentItems
+    && frozenRightContentItems.every((item) => item.kind !== "community"
+      || recommendationConfigs.some((config) => config.contentId === item.id && config.enabled))
     ? frozenRightContentItems
     : latestMergedItems;
   const primaryContent = mergedItems[0] ?? recommendationItem;
@@ -462,7 +474,7 @@ export default function HomeTaskRail({
           },
         }));
       }
-      onOpenRecommendation(item.kind, item.recommendation?.contentId);
+      onOpenRecommendation(item.kind, item.recommendation);
     }
   };
 

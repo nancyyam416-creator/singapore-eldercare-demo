@@ -8,6 +8,8 @@ export interface HomeRecommendationConfig {
   title: string;
   subtitle?: string;
   targetUrl?: string;
+  activityId?: string;
+  sharedActivityRecommendationId?: string;
   applicableAudiences: string[];
   effectiveAt: string;
   expiresAt: string;
@@ -40,8 +42,9 @@ export const HOME_RECOMMENDATION_CONFIGS: HomeRecommendationConfig[] = [
   {
     contentId: "REC-ACTIVITY-003",
     kind: "community",
+    activityId: "act-1",
     title: "明天社区剪纸活动",
-    subtitle: "按一下查看并报名",
+    subtitle: "按一下查看活动",
     applicableAudiences: ["elder"],
     effectiveAt: "2026-01-01T00:00:00+08:00",
     expiresAt: "2027-12-31T23:59:59+08:00",
@@ -66,6 +69,11 @@ export const HOME_RECOMMENDATION_CONFIGS: HomeRecommendationConfig[] = [
 ];
 
 export const sortRecommendationConfigs = (configs: HomeRecommendationConfig[]) => [...configs].sort((first, second) => {
+  if (first.sharedActivityRecommendationId && second.sharedActivityRecommendationId) {
+    return first.displayOrder - second.displayOrder || first.contentId.localeCompare(second.contentId);
+  }
+  if (first.sharedActivityRecommendationId) return -1;
+  if (second.sharedActivityRecommendationId) return 1;
   if (first.displayOrder !== second.displayOrder) return second.displayOrder - first.displayOrder;
   const publishDifference = new Date(second.publishedAt).getTime() - new Date(first.publishedAt).getTime();
   if (publishDifference !== 0) return publishDifference;

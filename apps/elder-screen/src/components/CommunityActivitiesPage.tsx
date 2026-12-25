@@ -73,7 +73,7 @@ const statusText = (activity: CommunityActivity) => {
   if (activity.status === "ended") return "活动已结束";
   if (activity.status === "cancelled") return "活动已取消";
   if (activity.status === "ongoing") return "正在进行";
-  return `还剩 ${activity.spotsLeft} 个名额`;
+  return activity.spotsLeft == null ? "活动待开始" : `还剩 ${activity.spotsLeft} 个名额`;
 };
 
 export default function CommunityActivitiesPage({
@@ -151,7 +151,7 @@ export default function CommunityActivitiesPage({
   const getParticipation = (activity: CommunityActivity): ParticipationState | null => participation[activity.id] ?? null;
 
   const saveIntent = (activity: CommunityActivity, retry = false) => {
-    if (activity.status === "ended" || activity.status === "cancelled") return;
+    if (isActivityUnavailable(activity) || activity.participationUnavailableReason) return;
     if (getParticipation(activity)) return;
     if (acceptanceScenario === "submission-failure" && !retry) { setFailedIntent("submitted"); return; }
     setParticipation((current) => ({ ...current, [activity.id]: "submitted" }));
@@ -188,7 +188,7 @@ export default function CommunityActivitiesPage({
             const unavailable = isActivityUnavailable(activity);
             return (
               <article key={activity.id} className={`community-activity-card${current === "submitted" ? " is-interested" : ""}${unavailable ? " is-unavailable" : ""}`}>
-                <div className="community-activity-card__image"><img src={activity.imageUrl} alt={`${activity.title}活动照片`} referrerPolicy="no-referrer" /></div>
+                <div className="community-activity-card__image">{activity.imageUrl && <img src={activity.imageUrl} alt={`${activity.title}活动照片`} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />}</div>
                 <div className="community-activity-card__content">
                   <div className="community-activity-card__heading">
                     <span>{activity.tag}</span>
@@ -215,7 +215,7 @@ export default function CommunityActivitiesPage({
         <section className="community-activity-detail" role="dialog" aria-modal="true" aria-label={`查看活动：${selectedActivity.title}`}>
           <header><button type="button" onClick={() => initialActivityId ? onClose() : setSelectedActivityId(null)}><X aria-hidden="true" />收起</button><strong>社区活动详情</strong></header>
           <div className="community-activity-detail__layout">
-            <div className="community-activity-detail__image"><img src={selectedActivity.imageUrl} alt={`${selectedActivity.title}活动照片`} referrerPolicy="no-referrer" /></div>
+            <div className="community-activity-detail__image">{selectedActivity.imageUrl && <img src={selectedActivity.imageUrl} alt={`${selectedActivity.title}活动照片`} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />}</div>
             <article>
               <span className="community-activity-detail__tag">{selectedActivity.tag}</span><h2>{selectedActivity.title}</h2><p>{selectedActivity.description ?? "社区为长者准备的活动，欢迎查看后表达参加意向。"}</p>
               <div className="community-activity-detail__facts"><span><CalendarClock aria-hidden="true" /><b>活动时间</b>{selectedActivity.time}</span><span><MapPin aria-hidden="true" /><b>活动地点</b>{selectedActivity.location}</span>{selectedActivity.liveEnabled && <><span className="is-live"><Video aria-hidden="true" /><b>参加方式</b>现场参加或线上直播</span><span className="is-live"><Radio aria-hidden="true" /><b>直播状态</b>{liveStatusText(selectedActivity)}</span></>}<span className="is-contact"><PhoneCall aria-hidden="true" /><b>咨询电话</b><strong>{selectedActivity.contact ?? "010-6258 8890"}</strong></span></div>
@@ -224,8 +224,11 @@ export default function CommunityActivitiesPage({
                   {failedIntent && <p className="community-activity-detail__error" role="alert"><CircleAlert aria-hidden="true" />提交失败，参加意向尚未保存，请重试。</p>}
                   {getParticipation(selectedActivity) && !failedIntent && <p className="community-activity-detail__result" role="status"><Check aria-hidden="true" />已提交参加意向</p>}
                   {selectedActivity.liveEnabled && <button type="button" className="community-activity-detail__live-entry" disabled={!canEnterLiveStream(selectedActivity)} onClick={() => openLiveStream(selectedActivity)}><Video aria-hidden="true" />{liveActionLabel(selectedActivity)}</button>}
-                  {!getParticipation(selectedActivity) && !failedIntent && <div><button type="button" className="is-primary" onClick={() => saveIntent(selectedActivity)}><UserRoundCheck aria-hidden="true" />我想参加</button></div>}
-                  {failedIntent && <button className="community-activity-detail__retry" type="button" onClick={() => saveIntent(selectedActivity, true)}><RefreshCcw aria-hidden="true" />重新提交</button>}
+                  {!getParticipation(selectedActivity) && (selectedActivity.participationUnavailableReason
+                    ? <p role="status">{selectedActivity.participationUnavailableReason}</p>
+                    : failedIntent
+                      ? <button className="community-activity-detail__retry" type="button" onClick={() => saveIntent(selectedActivity, true)}><RefreshCcw aria-hidden="true" />重新提交</button>
+                      : <div><button type="button" className="is-primary" onClick={() => saveIntent(selectedActivity)}><UserRoundCheck aria-hidden="true" />我想参加</button></div>)}
                 </div>
               )}
             </article>

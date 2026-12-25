@@ -32,6 +32,8 @@ import {
 import HomeTaskRail from "./HomeTaskRail";
 import HomeSettingsPage from "./HomeSettingsPage";
 import type { HomeNotificationQueueItem } from "../home-notification-queue";
+import type { HomeRecommendationConfig, HomeRecommendationKind } from "../home-right-content";
+import { getHomePreviewTime } from "../community-activity-recommendations";
 import type { EmergencyAssistanceStatus } from "../emergency-assistance";
 import type { AcceptanceAlbumScenario, AcceptanceHeartScenario, AcceptanceHomeCommand, AcceptanceRightContentScenario } from "./InteractionAcceptanceConsole";
 import {
@@ -105,7 +107,9 @@ interface ControlCenterHomeProps {
   onOpenMessages: (sender?: string) => void;
   onOpenSchedule: () => void;
   onOpenCommunity: () => void;
-  onOpenRecommendation: (kind: "security" | "community" | "service" | "entertainment", contentId?: string) => void;
+  onOpenRecommendation: (kind: HomeRecommendationKind, recommendation?: HomeRecommendationConfig) => void;
+  activityRecommendations: HomeRecommendationConfig[];
+  showPresetActivityRecommendation: boolean;
   onOpenContacts: () => void;
   onOpenAssistant: () => void;
   onOpenMore: () => void;
@@ -184,6 +188,8 @@ export default function ControlCenterHome({
   onOpenSchedule,
   onOpenCommunity,
   onOpenRecommendation,
+  activityRecommendations,
+  showPresetActivityRecommendation,
   onOpenContacts,
   onOpenAssistant,
   onOpenMore,
@@ -377,14 +383,7 @@ export default function ControlCenterHome({
 
   useEffect(() => {
     if (acceptanceTimeOverride) {
-      const acceptanceNow = acceptanceTimeOverride.includes("T")
-        ? new Date(acceptanceTimeOverride)
-        : new Date();
-      if (!acceptanceTimeOverride.includes("T")) {
-        const [hours, minutes] = acceptanceTimeOverride.split(":").map(Number);
-        acceptanceNow.setHours(hours, minutes, 0, 0);
-      }
-      setNow(acceptanceNow);
+      setNow(getHomePreviewTime(acceptanceTimeOverride));
       return;
     }
 
@@ -836,6 +835,8 @@ export default function ControlCenterHome({
           onOpenAlbum={onOpenFamilyMediaReminder}
           onOpenAssistant={onOpenAssistant}
           onOpenRecommendation={onOpenRecommendation}
+          activityRecommendations={activityRecommendations}
+          showPresetActivityRecommendation={showPresetActivityRecommendation}
           acceptanceRightContentScenario={acceptanceRightContentScenario}
           acceptanceRightContentApplySignal={acceptanceRightContentApplySignal}
           acceptanceRightContentActionSignal={acceptanceRightContentActionSignal}
