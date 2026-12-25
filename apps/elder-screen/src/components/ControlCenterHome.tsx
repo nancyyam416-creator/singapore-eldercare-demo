@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { speakText } from "../audio/speech";
+import { defaultWeatherCareTemplates, renderWeatherCareTemplate } from "../../../产品理解/90 原型与Mock素材/mock/天气关怀默认话术.js";
 import {
   AlertTriangle,
   CalendarDays,
@@ -151,18 +152,19 @@ const weatherUnavailableText = (member: FamilyWeatherMember) => {
   return member.weather?.statusMessage ?? "天气暂时无法获取，请稍后再试";
 };
 
+const weatherCareGroupByCondition: Record<WeatherConditionCode, keyof typeof defaultWeatherCareTemplates> = {
+  sunny: "CLEAR", cloudy: "CLOUDY", rain: "RAIN", storm: "THUNDER_HAIL",
+  snow: "SNOW", hot: "HOT", cold: "COLD", wind: "UNKNOWN",
+};
+
 const createWeatherCareMessage = (member: FamilyWeatherMember) => {
-  const timeZone = member.location?.timeZone ?? "Asia/Shanghai";
-  const localHour = Number(new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).format(new Date()));
-  const greeting = localHour < 11 ? "早上好" : localHour < 14 ? "中午好" : localHour < 18 ? "下午好" : "晚上好";
-  const city = member.location?.cityName ?? "你那里";
-  const condition = member.weather?.conditionText ?? "天气有变化";
-  const temperature = typeof member.weather?.temperatureC === "number" ? `，${member.weather.temperatureC}度` : "";
-  return `${member.relationship}，${greeting}。${city}今天${condition}${temperature}，照顾好自己，有空给家里回句话。`;
+  const code = member.weather?.conditionCode;
+  const template = defaultWeatherCareTemplates[code ? weatherCareGroupByCondition[code] : "UNKNOWN"] || defaultWeatherCareTemplates.UNKNOWN;
+  return renderWeatherCareTemplate(template, {
+    子女称呼: member.displayName || member.relationship,
+    城市: member.location?.cityName || "你那里",
+    温度: typeof member.weather?.temperatureC === "number" ? `${member.weather.temperatureC}℃` : "暂未更新",
+  });
 };
 
 export default function ControlCenterHome({

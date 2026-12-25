@@ -1,3 +1,5 @@
+import { defaultWeatherCareTemplates, renderWeatherCareTemplate } from "../../产品理解/90 原型与Mock素材/mock/天气关怀默认话术.js";
+
 export const weatherLocationCatalog = [
   {
     code: "SG",
@@ -142,20 +144,7 @@ export const initialCareScripts = weatherConditionCatalog.map((group) => ({
   id: `WCS-${group.code}`,
   weatherCode: group.code,
   weatherName: group.name,
-  template: group.code === "CLEAR" ? "{子女称呼}，{城市}今天天气晴朗，气温{温度}，出门记得注意防晒，多喝水。"
-    : group.code === "CLOUDY" ? "{子女称呼}，{城市}今天多云或阴，气温{温度}，外出记得适时增减衣物。"
-      : group.code === "RAIN" ? "{子女称呼}，{城市}今天有雨，气温{温度}，出门带好雨具，路上注意安全。"
-        : group.code === "HEAVY_RAIN" ? "{子女称呼}，{城市}今天有强降雨，请提醒{老人称呼}尽量留在室内，避开积水路段。"
-          : group.code === "THUNDER_HAIL" ? "{子女称呼}，{城市}今天有雷暴或冰雹风险，请提醒{老人称呼}留在室内并远离窗边。"
-            : group.code === "FREEZING_MIX" ? "{子女称呼}，{城市}今天有冻雨或雨雪天气，请提醒{老人称呼}减少外出，注意路面湿滑。"
-              : group.code === "SNOW" ? "{子女称呼}，{城市}今天有降雪，气温{温度}，请提醒{老人称呼}注意保暖和防滑。"
-                : group.code === "HEAVY_SNOW" ? "{子女称呼}，{城市}今天有强降雪，建议{老人称呼}留在室内并留意当地出行信息。"
-                  : group.code === "FOG" ? "{子女称呼}，{城市}今天有雾，能见度较低，请提醒{老人称呼}外出时放慢脚步。"
-                    : group.code === "HAZE" ? "{子女称呼}，{城市}今天有霾，请提醒{老人称呼}减少长时间户外活动，留意呼吸不适。"
-                      : group.code === "DUST" ? "{子女称呼}，{城市}今天有沙尘，请提醒{老人称呼}减少外出并做好口鼻防护。"
-                        : group.code === "HOT" ? "{子女称呼}，{城市}天气炎热，气温{温度}，记得及时补水，避免长时间晒太阳。"
-                          : group.code === "COLD" ? "{子女称呼}，{城市}天气寒冷，当前{温度}，记得添衣保暖，出门注意防寒。"
-                            : "{子女称呼}，{城市}当前天气信息暂未完全识别，气温{温度}，外出前请留意当地最新天气情况。",
+  template: defaultWeatherCareTemplates[group.code],
   status: group.code === "UNKNOWN" ? "内置兜底" : "启用",
   version: 1,
   updatedAt: group.code === "UNKNOWN" ? "系统预置" : "2026-10-28 10:00",
@@ -175,13 +164,45 @@ const legacyCareScriptGroupMap = Object.freeze({
   HOT: "HOT", COLD: "COLD", UNKNOWN: "UNKNOWN",
 });
 
+const previousDefaultWeatherCareTemplates = Object.freeze({
+  HEAVY_RAIN: "{子女称呼}，{城市}今天有强降雨，请提醒{老人称呼}尽量留在室内，避开积水路段。",
+  THUNDER_HAIL: "{子女称呼}，{城市}今天有雷暴或冰雹风险，请提醒{老人称呼}留在室内并远离窗边。",
+  FREEZING_MIX: "{子女称呼}，{城市}今天有冻雨或雨雪天气，请提醒{老人称呼}减少外出，注意路面湿滑。",
+  SNOW: "{子女称呼}，{城市}今天有降雪，气温{温度}，请提醒{老人称呼}注意保暖和防滑。",
+  HEAVY_SNOW: "{子女称呼}，{城市}今天有强降雪，建议{老人称呼}留在室内并留意当地出行信息。",
+  FOG: "{子女称呼}，{城市}今天有雾，能见度较低，请提醒{老人称呼}外出时放慢脚步。",
+  HAZE: "{子女称呼}，{城市}今天有霾，请提醒{老人称呼}减少长时间户外活动，留意呼吸不适。",
+  DUST: "{子女称呼}，{城市}今天有沙尘，请提醒{老人称呼}减少外出并做好口鼻防护。",
+  UNKNOWN: "{子女称呼}，{城市}当前天气信息暂未完全识别，气温{温度}，外出前请留意当地最新天气情况。",
+});
+
+const previousDirectWeatherCareTemplates = Object.freeze({
+  CLEAR: "{子女称呼}，{城市}今天天气晴朗，气温{温度}，出门记得注意防晒，多喝水。",
+  CLOUDY: "{子女称呼}，{城市}今天多云或阴，气温{温度}，外出记得适时增减衣物。",
+  RAIN: "{子女称呼}，{城市}今天有雨，气温{温度}，出门带好雨具，路上注意安全。",
+  HEAVY_RAIN: "{子女称呼}，{城市}今天雨下得大，能不出门就先待在家里，出门记得绕开积水。",
+  THUNDER_HAIL: "{子女称呼}，{城市}今天可能有雷暴或冰雹，尽量待在室内，离窗户远一点。",
+  FREEZING_MIX: "{子女称呼}，{城市}今天有冻雨或雨雪，尽量少出门，走路慢一点，小心路滑。",
+  SNOW: "{子女称呼}，{城市}今天下雪了，气温{温度}，出门穿暖和些，走路小心别滑倒。",
+  HEAVY_SNOW: "{子女称呼}，{城市}今天雪下得大，尽量待在室内。有事要出门，先看看当地的出行提醒。",
+  FOG: "{子女称呼}，{城市}今天有雾，出门慢一点，开车记得多留些车距。",
+  HAZE: "{子女称呼}，{城市}今天有霾，别在户外待太久，能在室内活动就先在室内。",
+  DUST: "{子女称呼}，{城市}今天有沙尘，尽量少出门。要出去的话，记得戴好口罩。",
+  HOT: "{子女称呼}，{城市}天气炎热，气温{温度}，记得及时补水，避免长时间晒太阳。",
+  COLD: "{子女称呼}，{城市}天气寒冷，当前{温度}，记得添衣保暖，出门注意防寒。",
+  UNKNOWN: "{子女称呼}，出门前记得先看看你那边的天气，路上照顾好自己。",
+});
+
 export const careScriptMockApi = {
   hydrate(records) {
     const normalizedRecords = (Array.isArray(records) ? records : initialCareScripts).reduce((result, record) => {
       const weatherCode = legacyCareScriptGroupMap[record.weatherCode] || record.weatherCode;
       if (weatherCode === "WINDY" || result.some((item) => item.weatherCode === weatherCode)) return result;
       const group = weatherConditionCatalog.find((item) => item.code === weatherCode);
-      return [...result, { ...record, weatherCode, weatherName: group?.name || record.weatherName, version: record.version || 1 }];
+      const version = record.version || 1;
+      const isOldDefault = version === 1 && !record.templateCustomized && typeof record.template === "string"
+        && (record.template === previousDefaultWeatherCareTemplates[weatherCode] || record.template === previousDirectWeatherCareTemplates[weatherCode]);
+      return [...result, { ...record, ...(isOldDefault ? { template: defaultWeatherCareTemplates[weatherCode] } : {}), weatherCode, weatherName: group?.name || record.weatherName, version }];
     }, []);
     const mergedDefaults = initialCareScripts.map((defaultScript) => ({
       ...defaultScript,
@@ -197,9 +218,7 @@ export const careScriptMockApi = {
   getByCondition(records, weatherCode) {
     return records.find((item) => item.weatherCode === weatherCode) || null;
   },
-  renderTemplate(template, variables = {}) {
-    return String(template || "").replace(/\{(老人称呼|子女称呼|城市|天气|温度)\}/g, (token, key) => variables[key] || token);
-  },
+  renderTemplate: renderWeatherCareTemplate,
   save(records, condition, input, operator = "赵亚男") {
     const normalizedRecords = records.map((item) => ({ ...item, version: item.version || 1 }));
     const current = this.getByCondition(normalizedRecords, condition.code);
@@ -209,6 +228,7 @@ export const careScriptMockApi = {
       weatherCode: condition.code,
       weatherName: condition.name,
       template: input.template,
+      ...(current?.template !== input.template ? { templateCustomized: true } : {}),
       status: input.status,
       updatedAt: "2026-07-27 11:20",
       operator,

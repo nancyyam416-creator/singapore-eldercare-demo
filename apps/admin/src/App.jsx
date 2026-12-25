@@ -4461,11 +4461,13 @@ function ManagementPage({ page, onCreate }) {
   );
 }
 
+const careScriptPreviewVariables = (condition) => ({ 老人称呼: "妈妈", 子女称呼: "阿强", 城市: "伦敦", 天气: condition?.name || "", 温度: "18℃" });
+
 function CareScriptManagementPage({ scripts, onEdit, onToggle }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("全部状态");
   const [toggleTarget, setToggleTarget] = useState(null);
-  const rows = weatherConditionCatalog.map((condition) => ({
+  const rows = weatherConditionCatalog.filter((condition) => condition.configurable).map((condition) => ({
     ...condition,
     script: careScriptMockApi.getByCondition(scripts, condition.code),
   })).filter((item) => {
@@ -4475,18 +4477,17 @@ function CareScriptManagementPage({ scripts, onEdit, onToggle }) {
     const rowStatus = item.script?.status || "未配置";
     return matchesKeyword && (status === "全部状态" || rowStatus === status);
   });
-  const previewVariables = { 老人称呼: "妈妈", 子女称呼: "阿强", 城市: "伦敦", 天气: "下雨", 温度: "18℃" };
 
   return <>
-    <div className="page-heading"><div><h1>天气关怀话术</h1><p>按和风天气 condition.code 将相近天气归为一组，每组维护一条话术；接口返回具体代码后直接命中所属分组</p></div></div>
+    <div className="page-heading"><div><h1>天气关怀话术</h1><p>维护老人发给子女的天气关怀话术；相近天气按天气代码归为一组。</p></div></div>
     <section className="panel management-panel care-script-panel">
       <div className="filters care-script-filters">
         <label><span>关键字</span><div className="input-wrap"><Search size={16}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="话术分组、天气名称、代码或话术内容"/></div></label>
-        <label><span>状态</span><select className="select-control filter-select" value={status} onChange={(event) => setStatus(event.target.value)}><option>全部状态</option><option>启用</option><option>停用</option><option>内置兜底</option></select></label>
+        <label><span>状态</span><select className="select-control filter-select" value={status} onChange={(event) => setStatus(event.target.value)}><option>全部状态</option><option>启用</option><option>停用</option></select></label>
         <div className="filter-actions"><button className="primary-button"><Search size={15}/>查询</button><button className="secondary-button" onClick={() => { setQuery(""); setStatus("全部状态"); }}><RefreshCw size={15}/>重置</button></div>
       </div>
       <div className="table-scroll"><table className="care-script-table"><colgroup><col className="care-group-column"/><col className="care-weather-column"/><col className="care-copy-column"/><col className="care-preview-column"/><col className="care-status-column"/><col className="care-update-column"/><col className="care-action-column"/></colgroup><thead><tr><th>话术分组</th><th>包含天气</th><th>当前话术</th><th>变量预览</th><th>状态</th><th>最后更新</th><th className="sticky-right">操作</th></tr></thead><tbody>
-        {rows.map((item) => <tr key={item.code}><td><div className="care-weather-cell"><span><CloudSun size={17}/></span><div><b>{item.name}</b><small>{item.description}</small></div></div></td><td><ExpandableTagList items={item.conditions} className="weather-condition-list"/></td><td>{item.script ? <p className="care-script-copy">{item.script.template}</p> : <span className="muted-value">系统话术待补全</span>}</td><td>{item.script ? <p className="care-script-preview-text">{careScriptMockApi.renderTemplate(item.script.template, previewVariables)}</p> : "—"}</td><td>{item.script?.builtIn ? <StatusTag>内置兜底</StatusTag> : item.script ? <StatusTag>{item.script.status}</StatusTag> : <StatusTag>待补全</StatusTag>}</td><td>{item.script ? <div className="stacked-cell"><b>{item.script.updatedAt}</b><small>{item.script.operator}</small></div> : "—"}</td><td className="sticky-right">{item.script?.builtIn ? <span className="muted-value">系统内置</span> : item.script ? <><button className="table-action" onClick={() => onEdit(item, item.script)}>编辑</button><button className={`table-action ${item.script.status === "启用" ? "danger-text" : ""}`} onClick={() => item.script.status === "启用" ? setToggleTarget(item) : onToggle(item.script.weatherCode)}>{item.script.status === "启用" ? "停用" : "启用"}</button></> : <span className="muted-value">系统待补全</span>}</td></tr>)}
+        {rows.map((item) => <tr key={item.code}><td><div className="care-weather-cell"><span><CloudSun size={17}/></span><div><b>{item.name}</b><small>{item.description}</small></div></div></td><td><ExpandableTagList items={item.conditions} className="weather-condition-list"/></td><td>{item.script ? <p className="care-script-copy">{item.script.template}</p> : <span className="muted-value">系统话术待补全</span>}</td><td>{item.script ? <p className="care-script-preview-text">{careScriptMockApi.renderTemplate(item.script.template, careScriptPreviewVariables(item))}</p> : "—"}</td><td>{item.script?.builtIn ? <StatusTag>内置兜底</StatusTag> : item.script ? <StatusTag>{item.script.status}</StatusTag> : <StatusTag>待补全</StatusTag>}</td><td>{item.script ? <div className="stacked-cell"><b>{item.script.updatedAt}</b><small>{item.script.operator}</small></div> : "—"}</td><td className="sticky-right">{item.script?.builtIn ? <span className="muted-value">系统内置</span> : item.script ? <><button className="table-action" onClick={() => onEdit(item, item.script)}>编辑</button><button className={`table-action ${item.script.status === "启用" ? "danger-text" : ""}`} onClick={() => item.script.status === "启用" ? setToggleTarget(item) : onToggle(item.script.weatherCode)}>{item.script.status === "启用" ? "停用" : "启用"}</button></> : <span className="muted-value">系统待补全</span>}</td></tr>)}
         {!rows.length && <tr><td colSpan="7"><div className="empty-table-state">没有符合条件的天气关怀话术</div></td></tr>}
       </tbody></table></div>
       <div className="pagination"><span>当前展示 {rows.length} 个话术分组</span></div>
@@ -4504,7 +4505,7 @@ function CareScriptDrawer({ condition, availableConditions = [], record, onClose
   const [saving, setSaving] = useState(false);
   const selectedCondition = record ? condition : selectableConditions.find((item) => item.code === selectedCode) || selectableConditions[0];
   const variables = ["{老人称呼}", "{子女称呼}", "{城市}", "{天气}", "{温度}"];
-  const preview = careScriptMockApi.renderTemplate(form.template, { 老人称呼: "妈妈", 子女称呼: "阿强", 城市: "伦敦", 天气: selectedCondition?.name || "", 温度: "18℃" });
+  const preview = careScriptMockApi.renderTemplate(form.template, careScriptPreviewVariables(selectedCondition));
   const appendVariable = (variable) => setForm((current) => ({ ...current, template: `${current.template}${variable}` }));
   const save = async () => {
     const template = form.template.trim();
@@ -4541,7 +4542,7 @@ function CareScriptDrawer({ condition, availableConditions = [], record, onClose
         <h3>话术内容</h3>
         {!record && <label><span>天气场景 *</span><select className="select-control form-select-native" value={selectedCondition?.code || ""} onChange={(event) => { setSelectedCode(event.target.value); setError(""); setSaveError(""); }}>{selectableConditions.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}</select><small className="field-help">仅显示尚未配置话术的系统归一化场景。</small>{error === "请选择天气场景" && <small className="field-error">{error}</small>}</label>}
         <div className="care-condition-card"><span><CloudSun size={20}/></span><div><b>{selectedCondition?.name}</b><small>{selectedCondition?.description}</small><div className="weather-condition-inline">{selectedCondition?.conditions?.map((item) => <span key={item.code}>{item.text} {item.code}</span>)}</div></div><StatusTag>{record ? "已配置" : "待配置"}</StatusTag></div>
-        <label><span>天气关怀话术 *</span><textarea rows="6" value={form.template} onChange={(event) => { setForm((current) => ({ ...current, template: event.target.value })); setError(""); setSaveError(""); }} placeholder="请输入该天气分组匹配后展示的话术"/><small className="field-help">支持以下变量，匹配时由系统替换为当前老人、子女和天气数据。</small>{error && error !== "请选择天气场景" && <small className="field-error">{error}</small>}</label>
+        <label><span>天气关怀话术 *</span><textarea rows="6" value={form.template} onChange={(event) => { setForm((current) => ({ ...current, template: event.target.value })); setError(""); setSaveError(""); }} placeholder="请输入该天气分组匹配后展示的话术"/><small className="field-help">用老人对孩子说话的口吻，只表达牵挂和祝福，不加入行动建议或要求。</small>{error && error !== "请选择天气场景" && <small className="field-error">{error}</small>}</label>
         <div className="care-variable-list"><span>可用变量</span><div>{variables.map((variable) => <button type="button" key={variable} onClick={() => appendVariable(variable)}>{variable}</button>)}</div></div>
         <div className="care-script-preview"><span>变量预览</span><p>{preview || "输入话术后将在这里展示替换变量后的效果"}</p><small>预览值：妈妈、阿强、伦敦、{selectedCondition?.name}、18℃</small></div>
         <label><span>启用状态 *</span><div className="strategy-enable-options"><button type="button" className={form.status === "启用" ? "active" : ""} onClick={() => setForm((current) => ({ ...current, status: "启用" }))}><b>启用</b><small>老人端可按天气情况匹配展示</small></button><button type="button" className={form.status === "停用" ? "active" : ""} onClick={() => setForm((current) => ({ ...current, status: "停用" }))}><b>停用</b><small>不再生成新的天气话术</small></button></div></label>
